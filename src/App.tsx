@@ -794,7 +794,7 @@ function HomePage() {
       <main>
         <section className="mx-auto max-w-7xl px-5 pb-12 pt-8 sm:px-8 lg:pb-16 lg:pt-12">
           <div
-            className="relative h-64 overflow-hidden rounded-[2rem] bg-emerald-50 bg-cover bg-center shadow-sm ring-1 ring-emerald-900/5 sm:h-80 lg:h-[22rem]"
+            className="relative aspect-[1672/941] overflow-hidden rounded-[2rem] bg-emerald-50 bg-cover bg-center shadow-sm ring-1 ring-emerald-900/5"
             style={{ backgroundImage: "url('/images/parut.png')" }}
             role="img"
             aria-label="파릇 신선식품 타임딜 서비스 소개"
@@ -3913,8 +3913,8 @@ function SellerSettlementManagement() {
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500">
               <tr>
-                <th className="px-5 py-3">정산 ID</th>
-                <th className="px-5 py-3">주문상품 ID</th>
+                <th className="px-5 py-3">정산</th>
+                <th className="px-5 py-3">주문 상품</th>
                 <th className="px-5 py-3">판매 금액</th>
                 <th className="px-5 py-3">정산 금액</th>
                 <th className="px-5 py-3">상태</th>
@@ -3924,8 +3924,8 @@ function SellerSettlementManagement() {
             <tbody className="divide-y divide-slate-100">
               {settlements.map((settlement) => (
                 <tr key={settlement.settlementId}>
-                  <td className="px-5 py-4 font-mono text-xs">{settlement.settlementId}</td>
-                  <td className="px-5 py-4 font-mono text-xs">{settlement.orderItemId}</td>
+                  <td className="px-5 py-4 font-mono text-xs">{shortId(settlement.settlementId)}</td>
+                  <td className="px-5 py-4 font-mono text-xs">{shortId(settlement.orderItemId)}</td>
                   <td className="px-5 py-4">{money(settlement.salesAmount)}</td>
                   <td className="px-5 py-4 font-bold">{money(settlement.settlementAmount)}</td>
                   <td className="px-5 py-4"><StatusBadge tone={settlementStatusTone(settlement.status)}>{settlementStatusLabel(settlement.status)}</StatusBadge></td>
@@ -4006,7 +4006,7 @@ function AdminSettlementManagement() {
     <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
         <div>
-          <h2 className="font-bold">전체 정산 운영</h2>
+          <h2 className="font-bold">전체 정산</h2>
           <p className="mt-1 text-xs text-slate-500">모든 판매자의 정산 상태와 금액을 조회해요.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -4018,7 +4018,7 @@ function AdminSettlementManagement() {
               onClick={completeSelected}
               className="rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {completeMutation.isPending ? '처리 중' : `선택 정산 승인 (${selectedSettlementIds.length})`}
+              {completeMutation.isPending ? '처리 중' : `선택한 ${selectedSettlementIds.length}건 정산 승인`}
             </button>
           )}
         </div>
@@ -4051,9 +4051,9 @@ function AdminSettlementManagement() {
                     aria-label="정산 전체 선택"
                   />
                 </th>
-                <th className="px-5 py-3">정산 ID</th>
-                <th className="px-5 py-3">판매자 ID</th>
-                <th className="px-5 py-3">주문상품 ID</th>
+                <th className="px-5 py-3">정산</th>
+                <th className="px-5 py-3">판매자</th>
+                <th className="px-5 py-3">주문 상품</th>
                 <th className="whitespace-nowrap px-5 py-3">판매 금액</th>
                 <th className="whitespace-nowrap px-5 py-3">정산 금액</th>
                 <th className="whitespace-nowrap px-5 py-3">상태</th>
@@ -4069,12 +4069,12 @@ function AdminSettlementManagement() {
                       checked={selectedSettlementIds.includes(settlement.settlementId)}
                       onChange={() => toggleSettlement(settlement.settlementId)}
                       disabled={settlement.status !== 'PENDING' || completeMutation.isPending}
-                      aria-label={`${settlement.settlementId} 선택`}
+                      aria-label={`${money(settlement.settlementAmount)} 정산 선택`}
                     />
                   </td>
-                  <td className="px-5 py-4 font-mono text-xs">{settlement.settlementId}</td>
-                  <td className="px-5 py-4 font-mono text-xs">{settlement.sellerId}</td>
-                  <td className="px-5 py-4 font-mono text-xs">{settlement.orderItemId}</td>
+                  <td className="px-5 py-4 font-mono text-xs">{shortId(settlement.settlementId)}</td>
+                  <td className="px-5 py-4 font-mono text-xs">{shortId(settlement.sellerId)}</td>
+                  <td className="px-5 py-4 font-mono text-xs">{shortId(settlement.orderItemId)}</td>
                   <td className="whitespace-nowrap px-5 py-4 text-xs">{money(settlement.salesAmount)}</td>
                   <td className="whitespace-nowrap px-5 py-4 text-xs font-bold">{money(settlement.settlementAmount)}</td>
                   <td className="whitespace-nowrap px-5 py-4"><StatusBadge tone={settlementStatusTone(settlement.status)}>{settlementStatusLabel(settlement.status)}</StatusBadge></td>
