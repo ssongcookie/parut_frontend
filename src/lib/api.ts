@@ -1,11 +1,16 @@
 import axios from 'axios'
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
+import { createUploadAdapter, demoAdapter } from '../demo/adapter'
+import { DEMO_BASE_URL, isDemo } from '../demo/config'
 
 const ACCESS_TOKEN_KEY = 'parut.accessToken'
 const REFRESH_TOKEN_KEY = 'parut.refreshToken'
-const API_BASE_URL = import.meta.env.DEV
-  ? 'http://localhost:8080'
-  : import.meta.env.VITE_API_BASE_URL
+// 데모 모드(VITE_DEMO !== 'false')에서는 백엔드 없이 브라우저 안의 목 API가 응답한다.
+const API_BASE_URL = isDemo
+  ? DEMO_BASE_URL
+  : import.meta.env.DEV
+    ? 'http://localhost:8080'
+    : import.meta.env.VITE_API_BASE_URL
 
 if (!API_BASE_URL) {
   throw new Error('VITE_API_BASE_URL이 설정되지 않았습니다.')
@@ -40,6 +45,12 @@ export const apiClient = axios.create({
     'Content-Type': 'application/json',
   },
 })
+
+if (isDemo) {
+  apiClient.defaults.adapter = demoAdapter
+  // 이미지 업로드의 presigned URL PUT은 전역 axios로 나가므로 데모 업로드 주소만 가로챈다.
+  axios.defaults.adapter = createUploadAdapter(axios.defaults.adapter)
+}
 
 let refreshPromise: Promise<string | null> | null = null
 

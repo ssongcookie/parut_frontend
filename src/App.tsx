@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { adminLogin, login, logout, signup } from './features/auth/api'
 import { useDeleteMyInfo, useMyInfo, useUpdateMyInfo } from './features/auth/hooks'
@@ -32,7 +32,8 @@ import type { Refund } from './features/refunds/api'
 import { useDeliveries, useSellerDeliveries, useStartDelivery } from './features/delivery/hooks'
 import type { Delivery } from './features/delivery/api'
 import { useAdminSettlements, useCompleteSettlements, useSellerSettlements } from './features/settlements/hooks'
-import { summarizeCompletion, type SettlementStatus } from './features/settlements/api'
+import { getAdminSettlements, summarizeCompletion, type SettlementStatus } from './features/settlements/api'
+import { useAdminDeliveries, useAdminRefunds } from './features/admin/operations'
 import {
   useAddresses,
   useCreateAddress,
@@ -52,6 +53,7 @@ import {
   useUnreadNotificationCount,
 } from './features/notifications/hooks'
 import { authStorage } from './lib/api'
+import { isDemo, resetDemo, switchDemoRole } from './demo'
 import { getTossWidgets } from './lib/toss'
 
 type Product = {
@@ -65,7 +67,6 @@ type Product = {
   stock: number
   lowStockThreshold?: number
   seller: string
-  emoji: string
   accent: string
   imageUrl?: string | null
   timeDeal?: boolean
@@ -73,82 +74,10 @@ type Product = {
   startAt?: string
   endAt?: string
   timeDealStatus?: TimeDealStatus
+  maxPurchaseQuantity?: number
+  discountRate?: number
 }
 
-const products: Product[] = [
-  {
-    id: 'strawberry',
-    name: '논산 설향 딸기',
-    category: '과일',
-    price: 12900,
-    originalPrice: 16900,
-    unit: '500g',
-    stock: 24,
-    seller: '파릇농원',
-    emoji: '🍓',
-    accent: 'from-rose-200 to-red-100',
-    timeDeal: true,
-    endsAt: '02:18:42',
-  },
-  {
-    id: 'spinach',
-    name: '무농약 남해 시금치',
-    category: '채소',
-    price: 3900,
-    unit: '200g',
-    stock: 86,
-    seller: '남해초록밭',
-    emoji: '🥬',
-    accent: 'from-emerald-200 to-lime-100',
-  },
-  {
-    id: 'potato',
-    name: '못난이 햇감자',
-    category: '채소',
-    price: 8900,
-    originalPrice: 11900,
-    unit: '2kg',
-    stock: 41,
-    seller: '햇살마루',
-    emoji: '🥔',
-    accent: 'from-amber-200 to-orange-100',
-    timeDeal: true,
-    endsAt: '05:44:10',
-  },
-  {
-    id: 'rice',
-    name: '2025 햅쌀 백미',
-    category: '곡물',
-    price: 34900,
-    unit: '10kg',
-    stock: 13,
-    seller: '들녘정미소',
-    emoji: '🌾',
-    accent: 'from-yellow-100 to-stone-100',
-  },
-  {
-    id: 'carrot',
-    name: '제주 구좌 당근',
-    category: '채소',
-    price: 6900,
-    unit: '1kg',
-    stock: 54,
-    seller: '구좌밭상회',
-    emoji: '🥕',
-    accent: 'from-orange-200 to-yellow-100',
-  },
-  {
-    id: 'tomato',
-    name: '대저 짭짤이 토마토',
-    category: '채소',
-    price: 11900,
-    unit: '1kg',
-    stock: 7,
-    seller: '부산바다농장',
-    emoji: '🍅',
-    accent: 'from-red-200 to-orange-100',
-  },
-]
 
 const money = (value: number) => `${value.toLocaleString('ko-KR')}원`
 const checkoutDraftKey = 'parut.checkout.draft'
@@ -217,7 +146,6 @@ function productFromApi(product: ApiProduct | ApiProductDetail): Product {
     stock: 'availableQuantity' in product ? product.availableQuantity : 0,
     lowStockThreshold: product.lowStockThreshold,
     seller: product.origin,
-    emoji: category === '과일' ? '🍓' : category === '곡물' ? '🌾' : '🥬',
     accent:
       category === '과일'
         ? 'from-rose-200 to-red-100'
@@ -237,11 +165,10 @@ function timeDealFromApi(timeDeal: ApiTimeDeal): Product {
     category: '타임딜',
     price: timeDeal.dealPrice,
     originalPrice: timeDeal.originalPrice,
-    unit: '상품 단위',
+    unit: timeDeal.productGrade === 'UGLY' ? '못난이 상품' : '일반 상품',
     stock: timeDeal.stock.availableQuantity,
     lowStockThreshold: timeDeal.stock.lowStockThreshold,
     seller: timeDeal.origin,
-    emoji: timeDeal.productGrade === 'UGLY' ? '🥕' : '🍓',
     accent:
       timeDeal.productGrade === 'UGLY'
         ? 'from-orange-200 to-amber-100'
@@ -250,6 +177,8 @@ function timeDealFromApi(timeDeal: ApiTimeDeal): Product {
     startAt: timeDeal.startAt,
     endAt: timeDeal.endAt,
     timeDealStatus: timeDeal.status,
+    maxPurchaseQuantity: timeDeal.maxPurchaseQuantity,
+    discountRate: timeDeal.discountRate,
   }
 }
 
@@ -272,9 +201,11 @@ function formatRemainingTime(seconds: number) {
   const hours = Math.floor((seconds % 86_400) / 3_600)
   const minutes = Math.floor((seconds % 3_600) / 60)
   const restSeconds = seconds % 60
-  return `${days}일 ${String(hours).padStart(2, '0')}시간 ${String(minutes).padStart(2, '0')}분 ${String(restSeconds).padStart(2, '0')}초`
+  const clock = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(restSeconds).padStart(2, '0')}`
+  return days > 0 ? `${days}일 ${clock}` : clock
 }
 
+// 남은 시간(초)과 화면용 문자열. 0초가 되면 done이 true
 function useRemainingTime(endAt?: string) {
   const [seconds, setSeconds] = useState(() => remainingSeconds(endAt))
 
@@ -286,7 +217,41 @@ function useRemainingTime(endAt?: string) {
     return () => window.clearInterval(timer)
   }, [endAt])
 
-  return seconds === null ? null : formatRemainingTime(seconds)
+  return {
+    text: seconds === null ? null : formatRemainingTime(seconds),
+    done: seconds === 0,
+  }
+}
+
+function timeDealCountdownLabel(scheduled: boolean, countdown: { text: string | null; done: boolean }) {
+  if (!countdown.text) return null
+  if (countdown.done) return scheduled ? '오픈됨' : '종료됨'
+  return scheduled ? `${countdown.text} 후 오픈` : `${countdown.text} 남음`
+}
+
+// 기존 선 아이콘(알림 벨)과 같은 굵기의 아이콘
+function Icon({ name, className = 'h-5 w-5' }: { name: 'home' | 'leaf' | 'clock' | 'box' | 'user' | 'store' | 'shield' | 'bell'; className?: string }) {
+  const paths: Record<typeof name, string> = {
+    home: 'M3 11l9-7 9 7M5 10v10h14V10',
+    leaf: 'M5 19c0-8 6-14 15-14 0 9-6 15-14 15M5 19l7-7',
+    clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+    box: 'M3 7l9-4 9 4v10l-9 4-9-4V7zM3 7l9 4 9-4M12 11v10',
+    user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21c1-4 4-6 8-6s7 2 8 6',
+    store: 'M4 10h16l-1-5H5l-1 5zM5 10v10h14V10M9 20v-5h6v5',
+    shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z',
+    bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
+  }
+  return (
+    <svg aria-hidden="true" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d={paths[name]} />
+    </svg>
+  )
+}
+
+// 개발자용 오류 문구 대신 사용자에게 보여 줄 문구
+function errorMessage(error: unknown, fallback: string) {
+  const data = (error as { response?: { data?: { message?: string } } } | null)?.response?.data
+  return data?.message ?? fallback
 }
 
 function StatusBadge({
@@ -305,7 +270,7 @@ function StatusBadge({
   }
   return (
     <span
-      className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${styles[tone]}`}
+      className={`inline-flex shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${styles[tone]}`}
     >
       {children}
     </span>
@@ -337,18 +302,14 @@ function ProductVisual({
           onError={() => setFailedImageUrl(product.imageUrl ?? null)}
         />
       ) : (
-        <div className="flex flex-col items-center justify-center text-slate-500">
-          <span
-            className={`${large ? 'text-5xl' : compact ? 'text-xs' : 'text-3xl'} font-black tracking-[0.18em]`}
-          >
-            NO IMAGE
-          </span>
-          <span className="mt-2 text-xs font-medium">이미지 준비 중</span>
+        <div className="flex flex-col items-center justify-center gap-2 text-slate-500/80">
+          <Icon name="leaf" className={large ? 'h-14 w-14' : compact ? 'h-6 w-6' : 'h-10 w-10'} />
+          {!compact && <span className="text-xs font-medium">사진 준비 중</span>}
         </div>
       )}
       {product.timeDeal && showTimeDealBadge && !compact && (
         <span className="absolute left-3 top-3 rounded-full bg-orange-500 px-2.5 py-1 text-xs font-bold text-white">
-          TIME DEAL
+          타임딜
         </span>
       )}
     </div>
@@ -369,19 +330,20 @@ function ProductCard({ product }: { product: Product }) {
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-medium text-slate-500">{product.category}</p>
           {product.timeDeal && (
-            <span className="text-xs font-bold text-orange-600">
-              {(isScheduledTimeDeal ? product.startAt : product.endAt)
-                ? countdown === '0일 00시간 00분 00초'
-                  ? isScheduledTimeDeal ? '오픈됨' : '종료됨'
-                  : isScheduledTimeDeal ? `오픈까지 ${countdown}` : countdown
-                : product.endsAt}
+            <span className="whitespace-nowrap text-xs font-bold tabular-nums text-orange-600">
+              {timeDealCountdownLabel(isScheduledTimeDeal, countdown)}
             </span>
           )}
         </div>
         <h3 className="mt-1 truncate font-semibold text-slate-900 group-hover:text-emerald-700">
           {product.name}
         </h3>
-        <p className="mt-2 text-lg font-bold text-slate-950">{money(product.price)}</p>
+        <p className="mt-2 flex items-baseline gap-2">
+          <span className="text-lg font-bold text-slate-950">{money(product.price)}</span>
+          {product.originalPrice && product.originalPrice > product.price && (
+            <span className="text-xs text-slate-400 line-through">{money(product.originalPrice)}</span>
+          )}
+        </p>
         {product.timeDeal && (
           <p
             className={
@@ -391,12 +353,12 @@ function ProductCard({ product }: { product: Product }) {
             }
           >
             {isLowStock(product)
-              ? `마감 임박 · ${product.stock.toLocaleString('ko-KR')}개 남음`
+              ? `${product.stock.toLocaleString('ko-KR')}개 남음`
               : `남은 수량 ${product.stock.toLocaleString('ko-KR')}개`}
           </p>
         )}
         <p className="mt-1 text-xs text-slate-500">
-          {product.unit} · {product.seller}
+          {product.unit}, 원산지 {product.seller}
         </p>
         </div>
       </Link>
@@ -455,10 +417,13 @@ function TimeDealSubscribeButton({
     >
       {unavailable && (
         <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-slate-100 text-slate-500">
-          곧 오픈되어 알림 신청 불가
+          오픈 15분 전이라 알림 신청 마감
         </span>
       )}
-      {isPending ? '처리 중...' : isAuthenticated && statusQuery.isPending ? '구독 상태 확인 중...' : subscribed ? '🔔 알림 신청됨 · 해제하기' : '🔔 오픈 알림 받기'}
+      <span className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+        <Icon name="bell" className="h-4 w-4" />
+        {isPending ? '처리 중' : isAuthenticated && statusQuery.isPending ? '확인 중' : subscribed ? '알림 신청됨, 누르면 해제' : '오픈 알림 받기'}
+      </span>
     </button>
   )
 }
@@ -483,7 +448,7 @@ function ProductDetailSkeleton({ timeDeal = false }: { timeDeal?: boolean }) {
       <div className="mb-8 flex items-center gap-3 text-sm font-semibold text-slate-500">
         <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-200 border-t-emerald-600" />
         <span>
-          {timeDeal ? '타임딜 상세를 불러오는 중입니다.' : '상품 상세를 불러오는 중입니다.'}
+          {timeDeal ? '타임딜 상세를 불러오는 중이에요.' : '상품 상세를 불러오는 중이에요.'}
         </span>
       </div>
       <div className="grid animate-pulse gap-10 lg:grid-cols-2 lg:items-start">
@@ -505,12 +470,132 @@ function ProductDetailSkeleton({ timeDeal = false }: { timeDeal?: boolean }) {
   )
 }
 
-function Header() {
-  const [isAuthenticated, setIsAuthenticated] = useState(() =>
-    Boolean(authStorage.getAccessToken()),
+const AUTH_EVENT = 'parut:auth'
+
+function notifyAuthChange() {
+  window.dispatchEvent(new Event(AUTH_EVENT))
+}
+
+// 토큰이 바뀌면(데모 계정 전환, 로그아웃, 재발급 실패) 화면도 같이 바뀌게 한다
+function useAuthState() {
+  const read = () => ({ token: authStorage.getAccessToken(), role: authStorage.getRole() })
+  const [state, setState] = useState(read)
+  useEffect(() => {
+    const update = () => setState(read())
+    window.addEventListener(AUTH_EVENT, update)
+    window.addEventListener('storage', update)
+    window.addEventListener('focus', update)
+    return () => {
+      window.removeEventListener(AUTH_EVENT, update)
+      window.removeEventListener('storage', update)
+      window.removeEventListener('focus', update)
+    }
+  }, [])
+  return { isAuthenticated: Boolean(state.token), role: state.role as string | null }
+}
+
+const demoRoleOptions = [
+  { role: 'GUEST', label: '둘러보기', path: '/' },
+  { role: 'CUSTOMER', label: '구매자', path: '/time-deals' },
+  { role: 'SELLER', label: '판매자', path: '/seller/orders' },
+  { role: 'ADMIN', label: '관리자', path: '/admin' },
+] as const
+
+// 데모 전용 막대. 로그인 대신 계정을 바꿔 가며 역할별 화면을 본다
+function DemoBar() {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { role, isAuthenticated } = useAuthState()
+  const [open, setOpen] = useState(false)
+  if (!isDemo) return null
+  const current = isAuthenticated ? (role ?? 'GUEST') : 'GUEST'
+  return (
+    <div className="bg-slate-950 text-white">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-5 py-2 text-xs sm:px-8">
+        <span className="font-bold text-emerald-300">데모</span>
+        <div className="flex gap-1 overflow-x-auto" role="group" aria-label="데모 계정 전환">
+          {demoRoleOptions.map((option) => (
+            <button
+              key={option.role}
+              type="button"
+              onClick={() => {
+                switchDemoRole(option.role)
+                queryClient.clear()
+                notifyAuthChange()
+                navigate(option.path)
+              }}
+              className={`whitespace-nowrap rounded-full px-3 py-1 font-semibold transition ${current === option.role ? 'bg-white text-slate-950' : 'text-white/75 hover:bg-white/10'}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={() => setOpen((value) => !value)} className="ml-auto whitespace-nowrap text-white/75 underline-offset-2 hover:underline" aria-expanded={open}>
+          {open ? '닫기' : '이 데모에 대해'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (!window.confirm('주문, 재고, 정산을 처음 상태로 되돌릴까요?')) return
+            resetDemo()
+            notifyAuthChange()
+            window.location.href = '/'
+          }}
+          className="whitespace-nowrap text-white/75 underline-offset-2 hover:underline"
+        >
+          처음 상태로
+        </button>
+      </div>
+      {open && (
+        <div className="mx-auto max-w-7xl px-5 pb-4 text-xs leading-6 text-white/80 sm:px-8">
+          <p>백엔드 규칙(주문 상태, 재고, 환불 기한, 정산)을 그대로 따르고, 데이터만 예시예요. 결제는 실제로 청구되지 않아요.</p>
+          <ol className="mt-2 list-decimal space-y-0.5 pl-5">
+            <li>구매자: 진행 중 타임딜을 주문하고 결제</li>
+            <li>판매자: 주문·배송에서 운송장을 넣어 발송 처리 (20초 뒤 배송 완료)</li>
+            <li>구매자: 주문 상세에서 구매확정 또는 환불 요청</li>
+            <li>관리자: 정산 대기 건 승인, 판매자 입점 승인</li>
+          </ol>
+        </div>
+      )}
+    </div>
   )
+}
+
+const mobileTabs = [
+  { to: '/', label: '홈', icon: 'home' },
+  { to: '/products', label: '상품', icon: 'leaf' },
+  { to: '/time-deals', label: '타임딜', icon: 'clock' },
+  { to: '/orders', label: '주문', icon: 'box' },
+  { to: '/me', label: '마이', icon: 'user' },
+] as const
+
+// 모바일에서는 위 메뉴 대신 아래 고정 탭으로 이동한다
+function MobileTabBar() {
+  return (
+    <nav aria-label="주요 메뉴" className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      <ul className="grid grid-cols-5">
+        {mobileTabs.map((tab) => (
+          <li key={tab.to}>
+            <NavLink
+              to={tab.to}
+              end={tab.to === '/'}
+              className={({ isActive }) => `flex flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${isActive ? (tab.to === '/time-deals' ? 'text-orange-600' : 'text-emerald-700') : 'text-slate-500'}`}
+            >
+              <Icon name={tab.icon} />
+              {tab.label}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
+function Header() {
+  const { isAuthenticated } = useAuthState()
   return (
     <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+      <DemoBar />
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-6 px-5 sm:px-8">
         <Link to="/" className="text-xl font-black tracking-tight text-emerald-700">
           parut<span className="text-orange-500">.</span>
@@ -533,10 +618,10 @@ function Header() {
           </NavLink>
         </nav>
         <div className="ml-auto flex items-center gap-3">
-          <Link to="/seller" className="hidden text-xs font-semibold text-slate-500 sm:block">
+          <Link to="/seller" className="hidden whitespace-nowrap text-xs font-semibold text-slate-500 hover:text-emerald-700 lg:block">
             판매자 센터
           </Link>
-          <Link to="/admin/login" className="hidden text-xs font-semibold text-slate-500 sm:block">
+          <Link to="/admin/login" className="hidden whitespace-nowrap text-xs font-semibold text-slate-500 hover:text-emerald-700 lg:block">
             관리자 센터
           </Link>
           {isAuthenticated ? (
@@ -544,16 +629,16 @@ function Header() {
               <NotificationBell />
               <Link
                 to="/me"
-                className="rounded-full border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+                className="hidden whitespace-nowrap rounded-full border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 md:inline-flex"
               >
                 마이페이지
               </Link>
               <button
                 type="button"
                 onClick={() => {
-                  void logout().finally(() => setIsAuthenticated(false))
+                  void logout().finally(notifyAuthChange)
                 }}
-                className="rounded-full border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+                className="whitespace-nowrap rounded-full border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
               >
                 로그아웃
               </button>
@@ -561,18 +646,11 @@ function Header() {
           ) : (
             <Link
               to="/login"
-              className="rounded-full border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
+              className="whitespace-nowrap rounded-full border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700"
             >
               로그인
             </Link>
           )}
-          <Link
-            to="/cart"
-            aria-label="장바구니"
-            className="rounded-full bg-slate-950 px-3 py-2 text-sm text-white"
-          >
-            🛒
-          </Link>
         </div>
       </div>
     </header>
@@ -654,7 +732,7 @@ function NotificationBell() {
           {notificationsQuery.isPending ? (
             <p className="px-4 py-8 text-center text-sm text-slate-500">알림을 불러오는 중이에요.</p>
           ) : notificationsQuery.isError ? (
-            <p className="px-4 py-8 text-center text-sm text-red-500">알림을 불러오지 못했어요.</p>
+            <p className="px-4 py-8 text-center text-sm text-red-600">알림을 불러오지 못했어요.</p>
           ) : notificationsQuery.data?.length ? (
             <ul className="max-h-96 overflow-y-auto">
               {notificationsQuery.data.map((notification) => {
@@ -680,7 +758,11 @@ function NotificationBell() {
               })}
             </ul>
           ) : (
-            <p className="px-4 py-8 text-center text-sm text-slate-500">새로운 알림이 없어요.</p>
+            <p className="px-4 py-8 text-center text-sm leading-6 text-slate-500">
+              새 알림이 없어요.
+              <br />
+              <span className="text-xs">알림 신청한 타임딜이 오픈 10분 전이 되면 여기로 알려 드려요.</span>
+            </p>
           )}
         </div>
       )}
@@ -690,7 +772,7 @@ function NotificationBell() {
 
 function PublicLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-[#fcfdfb] text-slate-900">
+    <div className="min-h-screen bg-[#fcfdfb] pb-16 text-slate-900 md:pb-0">
       <Header />
       {children}
       <footer className="mt-20 border-t border-slate-200 bg-white">
@@ -699,6 +781,7 @@ function PublicLayout({ children }: { children: ReactNode }) {
           <p className="mt-2">좋은 농수산물을 더 가까이, 파릇.</p>
         </div>
       </footer>
+      <MobileTabBar />
     </div>
   )
 }
@@ -709,7 +792,7 @@ function HomePage() {
   return (
     <PublicLayout>
       <main>
-        <section className="mx-auto max-w-7xl px-5 pb-16 pt-8 sm:px-8 lg:pb-24 lg:pt-12">
+        <section className="mx-auto max-w-7xl px-5 pb-12 pt-8 sm:px-8 lg:pb-16 lg:pt-12">
           <div
             className="relative h-64 overflow-hidden rounded-[2rem] bg-emerald-50 bg-cover bg-center shadow-sm ring-1 ring-emerald-900/5 sm:h-80 lg:h-[22rem]"
             style={{ backgroundImage: "url('/images/parut.png')" }}
@@ -732,73 +815,33 @@ function HomePage() {
             </div>
           </div>
         </section>
-        <section className="mx-auto mt-2 max-w-7xl px-5 sm:px-8">
-          <div className="grid gap-6 rounded-3xl border border-emerald-100 bg-white p-6 sm:p-8 lg:grid-cols-[1.1fr_1.9fr] lg:items-center">
-            <div>
-              <p className="text-sm font-bold uppercase tracking-[0.18em] text-emerald-700">Fresh market, fair price</p>
-              <h2 className="mt-3 text-2xl font-black leading-tight text-slate-950 sm:text-3xl">
-                오늘의 식탁을 <span className="text-emerald-700">파릇하게</span> 채우는 방법
-              </h2>
-              <p className="mt-3 text-sm leading-6 text-slate-500">산지의 신선함은 그대로, 필요한 만큼만 합리적으로 만나보세요.</p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              {[
-                ['🌱', '산지직송', '농가의 신선함을 바로'],
-                ['⏱️', '타임딜', '지금 만나는 특별한 가격'],
-                ['🤝', '함께 만드는 가치', '생산자와 소비자가 함께 성장'],
-              ].map(([icon, title, description]) => (
-                <div key={title} className="rounded-2xl bg-emerald-50 p-4">
-                  <p className="text-2xl">{icon}</p>
-                  <p className="mt-3 text-sm font-bold text-slate-900">{title}</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-500">{description}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
         <section className="mx-auto max-w-7xl px-5 sm:px-8">
-          <div className="flex items-end justify-between">
+          <div className="flex items-end justify-between gap-4">
             <div>
-              <p className="text-sm font-bold text-orange-600">LIMITED TIME</p>
-              <h2 className="mt-1 text-2xl font-black tracking-tight text-slate-950 sm:text-3xl">
-                지금 가장 파릇한 타임딜
-              </h2>
+              <h2 className="text-2xl font-black tracking-tight text-slate-950 sm:text-3xl">진행 중 타임딜</h2>
+              <p className="mt-1 text-sm text-slate-500">정해진 시간과 수량만큼만 할인해요.</p>
             </div>
-            <Link
-              to="/time-deals"
-              className="text-sm font-bold text-slate-500 hover:text-emerald-700"
-            >
+            <Link to="/time-deals" className="whitespace-nowrap text-sm font-bold text-slate-500 hover:text-emerald-700">
               전체 보기 →
             </Link>
           </div>
           <div className="mt-7 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {timeDealQuery.isLoading ? (
               Array.from({ length: 4 }, (_, index) => <ProductCardSkeleton key={index} />)
-            ) : deals.length > 0 ? (
-            deals.map((product) => <ProductCard key={product.id} product={product} />)
-            ) : (
-              <p className="col-span-full rounded-2xl bg-slate-50 px-5 py-12 text-center text-sm text-slate-500">
-                현재 진행 중인 타임딜이 없습니다.
+            ) : timeDealQuery.isError ? (
+              <p className="col-span-full rounded-2xl bg-red-50 px-5 py-12 text-center text-sm text-red-700">
+                타임딜을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.
               </p>
+            ) : deals.length > 0 ? (
+              deals.map((product) => <ProductCard key={product.id} product={product} />)
+            ) : (
+              <div className="col-span-full rounded-2xl bg-slate-50 px-5 py-12 text-center text-sm text-slate-500">
+                <p>지금 진행 중인 타임딜이 없어요.</p>
+                <Link to="/time-deals?status=SCHEDULED" className="mt-3 inline-block font-bold text-orange-600">
+                  오픈 예정 타임딜 보기
+                </Link>
+              </div>
             )}
-          </div>
-        </section>
-        <section className="mx-auto mt-20 max-w-7xl px-5 sm:px-8">
-          <div className="rounded-3xl bg-slate-950 p-7 text-white sm:p-10">
-            <p className="text-sm font-bold text-emerald-300">PARUT PROMISE</p>
-            <div className="mt-5 grid gap-8 sm:grid-cols-3">
-              {['산지에서 바로', '필요한 만큼 알뜰하게', '판매자와 함께 성장'].map(
-                (item, index) => (
-                  <div key={item} className="border-l border-white/20 pl-4">
-                    <p className="text-2xl">{['🌱', '🧺', '🤝'][index]}</p>
-                    <p className="mt-3 font-bold">{item}</p>
-                    <p className="mt-1 text-sm leading-6 text-slate-400">
-                      파릇한 선택을 위한 서비스 원칙입니다.
-                    </p>
-                  </div>
-                ),
-              )}
-            </div>
           </div>
         </section>
       </main>
@@ -815,15 +858,18 @@ function ProductsPage({ timeDeals = false }: { timeDeals?: boolean }) {
   const [keywordInput, setKeywordInput] = useState('')
   const [keyword, setKeyword] = useState('')
   const categories = ['전체', '채소', '과일', '곡물']
+  const [pageSize, setPageSize] = useState(12)
   const productQuery = useProducts(
     {
       keyword: keyword || undefined,
       category: category === '전체' ? undefined : categoryMap[category],
-      size: 10,
+      size: pageSize,
     },
     !timeDeals,
   )
-  const timeDealQuery = useTimeDeals({ status: timeDealStatus, size: 10 }, timeDeals)
+  const timeDealQuery = useTimeDeals({ status: timeDealStatus, size: pageSize }, timeDeals)
+  const loadedCount = (timeDeals ? timeDealQuery.data?.content.length : productQuery.data?.content.length) ?? 0
+  const canLoadMore = loadedCount >= pageSize && pageSize < 48
   const isLoading = timeDeals ? timeDealQuery.isLoading : productQuery.isLoading
   const source = timeDeals
     ? (timeDealQuery.data?.content.map(timeDealFromApi) ?? [])
@@ -837,18 +883,13 @@ function ProductsPage({ timeDeals = false }: { timeDeals?: boolean }) {
       <main className="mx-auto max-w-7xl px-5 py-12 sm:px-8">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
-            <p
-              className={`text-sm font-bold ${timeDeals ? 'text-orange-600' : 'text-emerald-700'}`}
-            >
-              {timeDeals ? 'LIMITED TIME' : 'FRESH PRODUCTS'}
-            </p>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">
-              {timeDeals ? '타임딜' : '상품 둘러보기'}
+            <h1 className="text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">
+              {timeDeals ? '타임딜' : '상품'}
             </h1>
             <p className="mt-2 text-sm text-slate-500">
               {timeDeals
-                ? '마감 전에 파릇한 혜택을 챙겨보세요.'
-                : '오늘 도착한 신선한 상품을 골라보세요.'}
+                ? '정해진 시간과 수량만큼만 할인해요. 1인 구매 수량이 정해져 있어요.'
+                : '농가에서 바로 보내는 상품이에요.'}
             </p>
             {!timeDeals && (
               <form
@@ -861,7 +902,9 @@ function ProductsPage({ timeDeals = false }: { timeDeals?: boolean }) {
                 <input
                   value={keywordInput}
                   onChange={(event) => setKeywordInput(event.target.value)}
-                  placeholder="상품명을 검색해 보세요"
+                  aria-label="상품 검색"
+                  type="search"
+                  placeholder="상품명 검색"
                   className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-emerald-500"
                 />
                 <button
@@ -872,16 +915,11 @@ function ProductsPage({ timeDeals = false }: { timeDeals?: boolean }) {
                 </button>
               </form>
             )}
-            {((!timeDeals && productQuery.isError) || (timeDeals && timeDealQuery.isError)) && (
-              <p className="mt-3 text-xs text-orange-600">
-                목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.
-              </p>
-            )}
           </div>
           {timeDeals ? (
             <div className="flex flex-wrap gap-2" aria-label="타임딜 상태 필터">
               {([
-                ['ACTIVE', '판매중'],
+                ['ACTIVE', '진행 중'],
                 ['SCHEDULED', '오픈 예정'],
               ] as const).map(([value, label]) => (
                 <button
@@ -889,6 +927,7 @@ function ProductsPage({ timeDeals = false }: { timeDeals?: boolean }) {
                   type="button"
                   onClick={() => {
                     setTimeDealStatus(value)
+                    setPageSize(12)
                     setSearchParams({ status: value }, { replace: true })
                   }}
                   className={`rounded-full px-4 py-2 text-sm font-semibold transition ${timeDealStatus === value ? 'bg-orange-500 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-orange-300'}`}
@@ -903,7 +942,7 @@ function ProductsPage({ timeDeals = false }: { timeDeals?: boolean }) {
                 <button
                   key={item}
                   type="button"
-                  onClick={() => setCategory(item)}
+                  onClick={() => { setCategory(item); setPageSize(12) }}
                   className={`rounded-full px-4 py-2 text-sm font-semibold transition ${category === item ? 'bg-emerald-700 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:ring-emerald-300'}`}
                 >
                   {item}
@@ -915,19 +954,46 @@ function ProductsPage({ timeDeals = false }: { timeDeals?: boolean }) {
         <div className="mt-10 grid gap-x-5 gap-y-10 sm:grid-cols-2 lg:grid-cols-4">
           {isLoading ? (
             Array.from({ length: 8 }, (_, index) => <ProductCardSkeleton key={index} />)
-          ) : filtered.length > 0 ? (
-            filtered.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-              />
-            ))
-          ) : (
-            <p className="col-span-full rounded-2xl bg-slate-50 px-5 py-16 text-center text-sm text-slate-500">
-              {timeDeals ? '현재 진행 중인 타임딜이 없습니다.' : '등록된 상품이 없습니다.'}
+          ) : (timeDeals ? timeDealQuery.isError : productQuery.isError) ? (
+            <p className="col-span-full rounded-2xl bg-red-50 px-5 py-16 text-center text-sm text-red-700">
+              목록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.
             </p>
+          ) : filtered.length > 0 ? (
+            filtered.map((product) => <ProductCard key={product.id} product={product} />)
+          ) : (
+            <div className="col-span-full rounded-2xl bg-slate-50 px-5 py-16 text-center text-sm text-slate-500">
+              <p>
+                {timeDeals
+                  ? timeDealStatus === 'SCHEDULED'
+                    ? '오픈 예정인 타임딜이 없어요.'
+                    : '지금 진행 중인 타임딜이 없어요.'
+                  : keyword || category !== '전체'
+                    ? '조건에 맞는 상품이 없어요.'
+                    : '판매 중인 상품이 없어요.'}
+              </p>
+              {!timeDeals && (keyword || category !== '전체') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeyword('')
+                    setKeywordInput('')
+                    setCategory('전체')
+                  }}
+                  className="mt-3 font-bold text-emerald-700"
+                >
+                  검색 조건 지우기
+                </button>
+              )}
+            </div>
           )}
         </div>
+        {!isLoading && canLoadMore && (
+          <div className="mt-10 text-center">
+            <button type="button" onClick={() => setPageSize((current) => current + 12)} className="rounded-xl bg-white px-6 py-3 text-sm font-bold text-slate-700 ring-1 ring-slate-200 hover:ring-emerald-300">
+              더 보기
+            </button>
+          </div>
+        )}
       </main>
     </PublicLayout>
   )
@@ -953,6 +1019,17 @@ function ProductDetailPage({ timeDeal = false }: { timeDeal?: boolean }) {
   const isAuthenticated = Boolean(authStorage.getAccessToken())
   const isLoading = productQuery.isLoading || timeDealQuery.isLoading
   const isError = productQuery.isError || timeDealQuery.isError
+  // 품절, 종료, 중지된 상품은 주문 버튼을 막는다
+  const unavailableReason = !product
+    ? null
+    : isScheduledTimeDeal
+      ? '오픈 전'
+      : product.timeDeal && (product.timeDealStatus === 'ENDED' || product.timeDealStatus === 'STOPPED' || countdown.done)
+        ? '판매 종료'
+        : product.stock <= 0
+          ? '품절'
+          : null
+  const maxQuantity = Math.max(1, Math.min(product?.stock ?? 1, product?.maxPurchaseQuantity ?? Number.POSITIVE_INFINITY))
   if (!product && isLoading) {
     return (
       <PublicLayout>
@@ -964,7 +1041,7 @@ function ProductDetailPage({ timeDeal = false }: { timeDeal?: boolean }) {
     return (
       <PublicLayout>
         <main className="mx-auto max-w-6xl px-5 py-24 text-center sm:px-8">
-          <p className="text-sm text-slate-500">상품 정보를 불러오지 못했습니다.</p>
+          <p className="text-sm text-slate-500">상품 정보를 불러오지 못했어요. 판매가 끝났거나 없는 상품일 수 있어요.</p>
           <Link
             to={timeDeal ? '/time-deals' : '/products'}
             className="mt-5 inline-block font-bold text-emerald-700"
@@ -988,72 +1065,68 @@ function ProductDetailPage({ timeDeal = false }: { timeDeal?: boolean }) {
         <div className="mt-8 grid gap-10 lg:grid-cols-2 lg:items-start">
           <ProductVisual product={product} large />
           <div>
-            {isError && (
-              <p className="mb-4 text-xs text-orange-600">
-                백엔드에서 상품 상세를 불러오지 못했습니다.
-              </p>
-            )}
-            <div className="flex items-center gap-2">
-              <StatusBadge tone={isScheduledTimeDeal ? 'orange' : product.stock > 0 ? 'green' : 'red'}>
-                {isScheduledTimeDeal ? '오픈 예정' : product.stock > 0 ? '판매 중' : '품절'}
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={unavailableReason ? (isScheduledTimeDeal ? 'orange' : 'red') : 'green'}>
+                {isScheduledTimeDeal ? '오픈 예정' : unavailableReason ?? '판매 중'}
               </StatusBadge>
               {product.timeDeal && <StatusBadge tone="orange">타임딜</StatusBadge>}
-              {isLowStock(product) && (
-                <span className="rounded-lg border border-orange-300 bg-orange-50 px-3 py-1.5 text-sm font-extrabold text-orange-700 shadow-sm">
-                  마감 임박 · {product.stock.toLocaleString('ko-KR')}개 남음
-                </span>
-              )}
+              {isLowStock(product) && <StatusBadge tone="orange">{`${product.stock.toLocaleString('ko-KR')}개 남음`}</StatusBadge>}
             </div>
             <p className="mt-5 text-sm text-slate-500">
-              {product.category} · {product.seller}
+              {product.category}, 원산지 {product.seller}
             </p>
             <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-950 sm:text-4xl">
               {product.name}
             </h1>
-            <p className="mt-5 text-3xl font-black text-slate-950">{money(product.price)}</p>
+            <p className="mt-5 flex items-baseline gap-3">
+              {product.discountRate ? <span className="text-2xl font-black text-orange-600">{product.discountRate}%</span> : null}
+              <span className="text-3xl font-black text-slate-950">{money(product.price)}</span>
+            </p>
             {product.originalPrice && (
               <p className="mt-1 text-sm text-slate-400 line-through">
                 {money(product.originalPrice)}
               </p>
             )}
-            <div className="mt-8 space-y-3 border-y border-slate-200 py-5 text-sm text-slate-600">
-              <div className="flex justify-between">
-                <span>판매 단위</span>
-                <strong className="text-slate-900">{product.unit}</strong>
+            <dl className="mt-8 space-y-3 border-y border-slate-200 py-5 text-sm text-slate-600">
+              <div className="flex justify-between gap-4">
+                <dt>{product.timeDeal ? '상품 등급' : '판매 단위'}</dt>
+                <dd className="font-bold text-slate-900">{product.unit}</dd>
               </div>
-              <div className="flex justify-between">
-                <span>남은 재고</span>
-                <strong className="text-slate-900">{product.stock}개</strong>
+              <div className="flex justify-between gap-4">
+                <dt>남은 수량</dt>
+                <dd className="font-bold text-slate-900">{product.stock.toLocaleString('ko-KR')}개</dd>
               </div>
+              {product.maxPurchaseQuantity ? (
+                <div className="flex justify-between gap-4">
+                  <dt>1인 구매 한도</dt>
+                  <dd className="font-bold text-slate-900">{product.maxPurchaseQuantity.toLocaleString('ko-KR')}개</dd>
+                </div>
+              ) : null}
               {product.timeDeal && (
-                <div className="flex justify-between">
-                  <span>{isScheduledTimeDeal ? '딜 오픈까지' : '딜 종료까지'}</span>
-                  <strong className="text-orange-600">
-                    {(isScheduledTimeDeal ? product.startAt : product.endAt)
-                      ? countdown === '0일 00시간 00분 00초'
-                        ? isScheduledTimeDeal ? '오픈됨' : '종료됨'
-                        : isScheduledTimeDeal ? `오픈까지 ${countdown}` : countdown
-                      : product.endsAt}
-                  </strong>
+                <div className="flex justify-between gap-4">
+                  <dt>{isScheduledTimeDeal ? '오픈' : '마감'}</dt>
+                  <dd className="font-bold tabular-nums text-orange-600">{timeDealCountdownLabel(isScheduledTimeDeal, countdown)}</dd>
                 </div>
               )}
-            </div>
+            </dl>
             <div className="mt-6 flex items-center justify-between rounded-xl bg-slate-50 p-3">
               <span className="text-sm font-semibold text-slate-700">수량</span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  disabled={isScheduledTimeDeal}
+                  aria-label="수량 줄이기"
+                  disabled={Boolean(unavailableReason) || quantity <= 1}
                   onClick={() => setQuantity(Math.max(1, quantity - 1))}
                   className="h-8 w-8 rounded-lg bg-white text-lg ring-1 ring-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   −
                 </button>
-                <span className="w-5 text-center font-bold">{quantity}</span>
+                <span className="w-6 text-center font-bold tabular-nums" aria-live="polite">{quantity}</span>
                 <button
                   type="button"
-                  disabled={isScheduledTimeDeal}
-                  onClick={() => setQuantity(Math.min(product.stock, quantity + 1))}
+                  aria-label="수량 늘리기"
+                  disabled={Boolean(unavailableReason) || quantity >= maxQuantity}
+                  onClick={() => setQuantity(Math.min(maxQuantity, quantity + 1))}
                   className="h-8 w-8 rounded-lg bg-white text-lg ring-1 ring-slate-200 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   +
@@ -1068,7 +1141,7 @@ function ProductDetailPage({ timeDeal = false }: { timeDeal?: boolean }) {
             )}
             <button
               type="button"
-              disabled={isScheduledTimeDeal}
+              disabled={Boolean(unavailableReason)}
               onClick={() => {
                 if (!isAuthenticated) {
                   navigate('/login')
@@ -1086,20 +1159,13 @@ function ProductDetailPage({ timeDeal = false }: { timeDeal?: boolean }) {
               className="mt-5 w-full rounded-xl bg-emerald-700 px-5 py-4 text-sm font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 disabled:hover:bg-slate-300"
             >
               {isScheduledTimeDeal
-                ? '아직 구매할 수 없습니다'
-                : isAuthenticated
-                ? `${money(product.price * quantity)} 주문하기`
-                : '로그인 후 주문하기'}
+                ? '오픈 후 구매할 수 있어요'
+                : unavailableReason
+                  ? `${unavailableReason}된 상품이에요`
+                  : isAuthenticated
+                    ? `${money(product.price * quantity)} 주문하기`
+                    : '로그인하고 주문하기'}
             </button>
-            {isScheduledTimeDeal ? (
-              <p className="mt-3 text-center text-xs text-orange-600">
-                오픈 예정 상품입니다. 오픈 시간 이후 구매할 수 있습니다.
-              </p>
-            ) : !isAuthenticated && (
-              <p className="mt-3 text-center text-xs text-slate-500">
-                주문하려면 로그인이 필요합니다.
-              </p>
-            )}
           </div>
         </div>
       </main>
@@ -1108,64 +1174,76 @@ function ProductDetailPage({ timeDeal = false }: { timeDeal?: boolean }) {
 }
 
 function OrdersPage() {
+  const role = authStorage.getRole()
+  const notCustomer = role === 'SELLER' || role === 'ADMIN' || role === 'PENDING_SELLER'
   const isAuthenticated = Boolean(authStorage.getAccessToken())
-  const ordersQuery = useOrders(isAuthenticated)
+  const ordersQuery = useOrders(isAuthenticated && !notCustomer)
   const orders = ordersQuery.data?.content.reduce<
     Array<{
       id: string
+      orderNo: string
       date: string
       product: string
       itemCount: number
       amount: number
       status: string
       tone: 'green' | 'orange' | 'blue' | 'red' | 'slate'
+      groups: string[]
     }>
   >((grouped, item) => {
     const order = grouped.find((current) => current.id === item.orderId)
-    const status =
-      item.groupStatus === 'DELIVERED'
-        ? { label: '배송 완료', tone: 'green' as const }
-        : item.groupStatus === 'SHIPPED'
-          ? { label: '배송 중', tone: 'blue' as const }
-          : item.itemStatus === 'CANCELED' || item.itemStatus === 'REFUNDED'
-            ? { label: '취소·환불', tone: 'red' as const }
-            : { label: '배송 준비 중', tone: 'orange' as const }
+    const status = orderItemStatus(item.itemStatus, item.groupStatus, item.orderStatus)
+    const itemAmount = item.itemStatus === 'CANCELED' ? 0 : item.unitPrice * item.quantity
+    // 배송비는 판매자(배송 묶음)마다 3,000원. 백엔드 OrderService와 같은 값
+    const addGroup = (target: { groups: string[]; amount: number }) => {
+      if (item.groupStatus !== 'CANCELED' && !target.groups.includes(item.deliveryGroupId)) {
+        target.groups.push(item.deliveryGroupId)
+        target.amount += DELIVERY_FEE_PER_SELLER
+      }
+    }
 
     if (order) {
       order.itemCount += 1
-      order.amount += item.unitPrice * item.quantity
+      order.amount += itemAmount
+      addGroup(order)
       return grouped
     }
 
-    grouped.push({
+    const next = {
       id: item.orderId,
+      orderNo: item.orderNo,
       date: new Date(item.orderedAt).toLocaleDateString('ko-KR'),
       product: item.productName,
       itemCount: 1,
-      amount: item.unitPrice * item.quantity,
+      amount: itemAmount,
       status: status.label,
       tone: status.tone,
-    })
+      groups: [] as string[],
+    }
+    addGroup(next)
+    grouped.push(next)
     return grouped
   }, []) ?? []
 
   return (
     <PublicLayout>
       <main className="mx-auto max-w-5xl px-5 py-12 sm:px-8">
-        <p className="text-sm font-bold text-emerald-700">MY PARUT</p>
-        <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-950">주문 내역</h1>
-        {isAuthenticated ? (
+        <h1 className="text-3xl font-black tracking-tight text-slate-950">주문 내역</h1>
+        {isAuthenticated && notCustomer ? (
+          <p className="mt-8 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">
+            주문 내역은 구매자 계정에서 볼 수 있어요. {role === 'ADMIN' ? '전체 배송과 환불은 관리자 화면에서 확인해 주세요.' : '내 상품 주문은 판매자 센터에서 확인해 주세요.'}
+          </p>
+        ) : isAuthenticated ? (
           ordersQuery.isPending ? (
             <OrderListSkeleton />
           ) : ordersQuery.isError ? (
             <div className="mt-8 rounded-2xl border border-red-200 bg-red-50 px-6 py-12 text-center text-sm text-red-700">
-              주문 내역을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.
+              주문 내역을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.
             </div>
           ) : orders.length === 0 ? (
             <div className="mt-8 rounded-2xl border border-slate-200 bg-white px-6 py-16 text-center">
-              <div className="text-5xl">📦</div>
-              <h2 className="mt-5 text-xl font-black text-slate-950">아직 주문 내역이 없습니다</h2>
-              <p className="mt-3 text-sm text-slate-500">마음에 드는 상품을 찾아 첫 주문을 시작해보세요.</p>
+              <Icon name="box" className="mx-auto h-10 w-10 text-slate-400" />
+              <h2 className="mt-5 text-xl font-black text-slate-950">아직 주문이 없어요</h2>
               <Link
                 to="/products"
                 className="mt-7 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-800"
@@ -1184,7 +1262,7 @@ function OrdersPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-xs text-slate-500">
-                      {order.date} · {order.id}
+                      {order.date}, 주문번호 {order.orderNo}
                     </p>
                     <p className="mt-2 font-bold text-slate-950">
                       {order.product}
@@ -1194,7 +1272,7 @@ function OrdersPage() {
                   <StatusBadge tone={order.tone}>{order.status}</StatusBadge>
                 </div>
                 <div className="mt-5 flex justify-between border-t border-slate-100 pt-4 text-sm">
-                  <span className="text-slate-500">결제 금액</span>
+                  <span className="text-slate-500">결제 금액 (배송비 포함)</span>
                   <strong>{money(order.amount)}</strong>
                 </div>
               </Link>
@@ -1202,30 +1280,45 @@ function OrdersPage() {
             </div>
           )
         ) : (
-          <div className="mt-8 rounded-2xl border border-emerald-100 bg-emerald-50 px-6 py-16 text-center">
-            <div className="text-5xl">🔐</div>
-            <h2 className="mt-5 text-xl font-black text-slate-950">로그인이 필요한 기능입니다</h2>
-            <p className="mt-3 text-sm leading-6 text-slate-600">
-              주문 내역은 로그인 후 확인할 수 있습니다.
-              <br />
-              로그인하고 나의 주문 상태를 확인해 보세요.
-            </p>
-            <Link
-              to="/login"
-              className="mt-7 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-800"
-            >
-              로그인하러 가기
-            </Link>
-          </div>
+          <LoginRequired message="로그인하면 주문 내역을 볼 수 있어요." />
         )}
       </main>
     </PublicLayout>
   )
 }
 
+const DELIVERY_FEE_PER_SELLER = 3_000
+
+type OrderItemStatusValue = 'ORDERED' | 'CANCELED' | 'REFUND_REQUESTED' | 'REFUNDED' | 'CONFIRMED'
+type GroupStatusValue = 'PENDING' | 'PREPARING' | 'SHIPPED' | 'DELIVERED' | 'CANCELED'
+
+// 주문 상품 하나의 상태를 화면 문구로. 상품 상태가 먼저, 그다음 배송 상태
+function orderItemStatus(itemStatus: OrderItemStatusValue, groupStatus: GroupStatusValue, orderStatus?: string) {
+  if (itemStatus === 'CANCELED') return { label: '주문 취소', tone: 'red' as const }
+  if (itemStatus === 'REFUNDED') return { label: '환불 완료', tone: 'red' as const }
+  if (itemStatus === 'REFUND_REQUESTED') return { label: '환불 요청', tone: 'orange' as const }
+  if (itemStatus === 'CONFIRMED') return { label: '구매확정', tone: 'green' as const }
+  if (orderStatus && orderStatus !== 'PAID') return { label: '결제 대기', tone: 'slate' as const }
+  if (groupStatus === 'DELIVERED') return { label: '배송 완료', tone: 'green' as const }
+  if (groupStatus === 'SHIPPED') return { label: '배송 중', tone: 'blue' as const }
+  return { label: '상품 준비 중', tone: 'orange' as const }
+}
+
+function LoginRequired({ message }: { message: string }) {
+  return (
+    <div className="mt-8 rounded-2xl border border-emerald-100 bg-emerald-50 px-6 py-16 text-center">
+      <Icon name="user" className="mx-auto h-10 w-10 text-emerald-700" />
+      <p className="mt-5 text-sm leading-6 text-slate-600">{message}</p>
+      <Link to="/login" className="mt-6 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-800">
+        로그인
+      </Link>
+    </div>
+  )
+}
+
 function OrderListSkeleton() {
   return (
-    <div className="mt-8 space-y-4" aria-label="주문 내역을 불러오는 중입니다.">
+    <div className="mt-8 space-y-4" aria-label="주문 내역을 불러오는 중이에요.">
       {Array.from({ length: 3 }, (_, index) => (
         <div key={index} className="animate-pulse rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="flex items-center justify-between gap-4">
@@ -1244,273 +1337,282 @@ function OrderListSkeleton() {
   )
 }
 
+const REFUND_WINDOW_DAYS = 7
+
+function daysLeft(from: string | null | undefined, days: number) {
+  if (!from) return null
+  const end = new Date(from).getTime() + days * 86_400_000
+  const left = Math.ceil((end - Date.now()) / 86_400_000)
+  return Number.isNaN(left) ? null : left
+}
+
+function OrderStepper({ status }: { status: GroupStatusValue }) {
+  const steps = ['상품 준비', '배송 중', '배송 완료'] as const
+  const current = status === 'DELIVERED' ? 2 : status === 'SHIPPED' ? 1 : 0
+  if (status === 'CANCELED' || status === 'PENDING') return null
+  return (
+    <ol className="grid grid-cols-3 gap-2 text-center text-xs" aria-label="배송 단계">
+      {steps.map((step, index) => (
+        <li key={step} aria-current={index === current ? 'step' : undefined}>
+          <div className={`mx-auto h-1.5 rounded-full ${index <= current ? 'bg-emerald-600' : 'bg-slate-200'}`} />
+          <p className={`mt-2 ${index <= current ? 'font-semibold text-emerald-700' : 'text-slate-400'}`}>{step}</p>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function RefundForm({ orderItemId, onDone }: { orderItemId: string; onDone: () => void }) {
+  const refundMutation = useRequestRefund()
+  const [reason, setReason] = useState('')
+  return (
+    <form
+      className="mt-3 space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!reason.trim()) return
+        refundMutation.mutate({ orderItemId, reason: reason.trim() }, { onSuccess: onDone })
+      }}
+    >
+      <label className="block text-xs font-semibold text-slate-600" htmlFor={`refund-${orderItemId}`}>
+        환불 사유
+      </label>
+      <textarea
+        id={`refund-${orderItemId}`}
+        value={reason}
+        onChange={(event) => setReason(event.target.value.slice(0, 500))}
+        rows={3}
+        required
+        placeholder="예: 받은 상품 일부가 상했어요"
+        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-500"
+      />
+      <div className="flex items-center justify-between gap-3 text-xs text-slate-400">
+        <span>{reason.length}/500</span>
+        <button type="submit" disabled={!reason.trim() || refundMutation.isPending} className="rounded-lg bg-slate-950 px-4 py-2 text-xs font-bold text-white disabled:opacity-40">
+          {refundMutation.isPending ? '요청 중' : '환불 요청'}
+        </button>
+      </div>
+      {refundMutation.isError && <p className="text-xs text-red-600">{errorMessage(refundMutation.error, '환불 요청에 실패했어요. 잠시 후 다시 시도해 주세요.')}</p>}
+    </form>
+  )
+}
+
 function OrderDetailPage() {
   const { orderId } = useParams()
+  const { isAuthenticated } = useAuthState()
   const orderQuery = useOrder(orderId)
-  const refundMutation = useRequestRefund()
   const cancelRefundMutation = useCancelRefund()
   const confirmOrderItemMutation = useConfirmOrderItem()
   const cancelOrderMutation = useCancelOrder()
   const deliveriesQuery = useDeliveries({ orderId }, Boolean(orderId))
   const refundsQuery = useRefunds(Boolean(orderId))
-  const firstDeliveryGroup = orderQuery.data?.deliveryGroups[0]
-  const firstOrderItem = firstDeliveryGroup?.items[0]
-  const firstOrderItemId = firstOrderItem?.orderItemId
-  const cancelableOrderItemIds =
-    orderQuery.data?.deliveryGroups.flatMap((group) =>
-      group.items.filter((item) => item.cancelable).map((item) => item.orderItemId),
-    ) ?? []
-  const canCancelOrder = cancelableOrderItemIds.length > 0
-  const orderItems = orderQuery.data?.deliveryGroups.flatMap((group) => group.items) ?? []
-  const hasCancellation = (orderQuery.data?.cancels.length ?? 0) > 0
-  const fullyCanceled =
-    orderItems.length > 0 &&
-    orderItems.every((item) => item.itemStatus === 'CANCELED' || item.itemStatus === 'REFUNDED')
-  const currentRefund = refundsQuery.data?.content.find(
-    (refund) => refund.orderItemId === firstOrderItemId,
-  )
-  const deliveryCompleted = firstDeliveryGroup?.groupStatus === 'DELIVERED'
-  const refundRequested = currentRefund?.status === 'REQUESTED' || firstOrderItem?.itemStatus === 'REFUND_REQUESTED'
-  const canRequestRefund = Boolean(
-    firstOrderItemId &&
-      deliveryCompleted &&
-      firstOrderItem.refundable &&
-      (!currentRefund || currentRefund.status === 'CANCELED' || currentRefund.status === 'REJECTED'),
-  )
-  const canConfirmOrderItem = Boolean(
-    orderId &&
-      firstOrderItemId &&
-      deliveryCompleted &&
-      !refundRequested &&
-      firstOrderItem?.itemStatus === 'ORDERED',
-  )
-  const displayOrderId = orderQuery.data?.orderNo ?? orderId
-  const displayStatus = hasCancellation
-    ? fullyCanceled
-      ? '구매 취소'
-      : '일부 취소'
-    : orderQuery.data?.orderStatus ?? '배송 준비 중'
-  if (orderQuery.isError) {
+  const [refundingItemId, setRefundingItemId] = useState<string | null>(null)
+  const order = orderQuery.data
+
+  if (!isAuthenticated) {
+    return (
+      <PublicLayout>
+        <main className="mx-auto max-w-xl px-5 py-12">
+          <LoginRequired message="로그인하면 주문 상세를 볼 수 있어요." />
+        </main>
+      </PublicLayout>
+    )
+  }
+
+  if (orderQuery.isPending) {
+    return (
+      <PublicLayout>
+        <main className="mx-auto max-w-5xl px-5 py-12 sm:px-8">
+          <OrderListSkeleton />
+        </main>
+      </PublicLayout>
+    )
+  }
+
+  if (orderQuery.isError || !order) {
     return (
       <PublicLayout>
         <main className="mx-auto max-w-xl px-5 py-28 text-center">
-          <div className="text-5xl">📦</div>
-          <h1 className="mt-6 text-2xl font-black text-slate-950">
-            주문 정보를 조회할 수 없습니다
-          </h1>
-          <p className="mt-3 text-sm leading-6 text-slate-500">
-            현재 주문 내역에 표시된 샘플 주문은 실제 백엔드 주문번호가 아니어서 상세 조회를 지원하지
-            않습니다.
-          </p>
-          <Link
-            to="/orders"
-            className="mt-7 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white"
-          >
-            주문 내역으로 돌아가기
+          <Icon name="box" className="mx-auto h-10 w-10 text-slate-400" />
+          <h1 className="mt-6 text-2xl font-black text-slate-950">주문을 찾을 수 없어요</h1>
+          <p className="mt-3 text-sm leading-6 text-slate-500">{errorMessage(orderQuery.error, '주문번호를 다시 확인해 주세요.')}</p>
+          <Link to="/orders" className="mt-7 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white">
+            주문 내역으로
           </Link>
         </main>
       </PublicLayout>
     )
   }
+
+  const deliveries = deliveriesQuery.data?.content ?? []
+  const refunds = refundsQuery.data?.content ?? []
+  const cancelableItemIds = order.deliveryGroups.flatMap((group) =>
+    group.items.filter((item) => item.cancelable).map((item) => item.orderItemId),
+  )
+  const isPaid = order.orderStatus === 'PAID'
+  const lastCancel = order.cancels.at(-1)
+
   return (
     <PublicLayout>
       <main className="mx-auto max-w-5xl px-5 py-12 sm:px-8">
         <Link to="/orders" className="text-sm font-semibold text-slate-500 hover:text-emerald-700">
           ← 주문 내역
         </Link>
-        <div className="mt-6 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="text-sm text-slate-500">주문 상세</p>
-            <h1 className="mt-2 text-3xl font-black text-slate-950">{displayOrderId}</h1>
-          </div>
-          <StatusBadge tone={orderQuery.data ? 'green' : 'orange'}>{displayStatus}</StatusBadge>
+        <div className="mt-6">
+          <p className="text-sm text-slate-500">{formatApplicationDate(order.orderedAt)} 주문</p>
+          <h1 className="mt-1 break-all text-2xl font-black text-slate-950 sm:text-3xl">주문번호 {order.orderNo}</h1>
         </div>
-        <div className="mt-8 grid gap-5 lg:grid-cols-[1fr_320px]">
-          {hasCancellation && (
-            <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800 lg:col-span-2">
-              <p className="font-bold">{fullyCanceled ? '구매 취소된 주문입니다.' : '일부 상품이 취소된 주문입니다.'}</p>
-              <p className="mt-1 text-xs text-rose-700">
-                취소 금액 {money(orderQuery.data?.canceledAmount ?? 0)} · 최근 취소 처리{' '}
-                {orderQuery.data?.cancels.at(-1)?.canceledAt
-                  ? formatApplicationDate(orderQuery.data.cancels.at(-1)!.canceledAt)
-                  : '-'}
-              </p>
-            </div>
-          )}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6">
-            <h2 className="font-bold">주문 상품</h2>
-            <div className="mt-5 flex items-center gap-4">
-              <div className="flex h-20 w-20 items-center justify-center rounded-xl bg-rose-100 text-4xl">
-                🍓
-              </div>
-              <div>
-                <p className="font-bold">{firstOrderItem?.productName ?? '논산 설향 딸기'}</p>
-                <p className="mt-1 text-sm text-slate-500">
-                  상품 1종 · {firstOrderItem?.quantity ?? 2}개
-                </p>
-              </div>
-              <strong className="ml-auto">{money(firstOrderItem?.unitPrice ?? 25_800)}</strong>
-            </div>
-            <div className="mt-8 border-t border-slate-100 pt-6">
-              <h2 className="font-bold">배송 현황</h2>
-              <div className="mt-5 grid grid-cols-3 gap-2 text-center text-xs">
-                <div>
-                  <div className="mx-auto h-3 w-3 rounded-full bg-emerald-600" />
-                  <p className="mt-2 font-semibold text-emerald-700">
-                    {firstDeliveryGroup?.groupStatus === 'PREPARING' ? '상품 준비' : '주문 완료'}
-                  </p>
-                </div>
-                <div>
-                  <div
-                    className={`mx-auto h-3 w-3 rounded-full ${firstDeliveryGroup?.groupStatus === 'SHIPPED' || firstDeliveryGroup?.groupStatus === 'DELIVERED' ? 'bg-emerald-600' : 'bg-slate-200'}`}
-                  />
-                  <p
-                    className={`mt-2 ${firstDeliveryGroup?.groupStatus === 'SHIPPED' || firstDeliveryGroup?.groupStatus === 'DELIVERED' ? 'font-semibold text-emerald-700' : 'text-slate-400'}`}
-                  >
-                    배송 중
-                  </p>
-                </div>
-                <div>
-                  <div
-                    className={`mx-auto h-3 w-3 rounded-full ${firstDeliveryGroup?.groupStatus === 'DELIVERED' ? 'bg-emerald-600' : 'bg-slate-200'}`}
-                  />
-                  <p
-                    className={`mt-2 ${firstDeliveryGroup?.groupStatus === 'DELIVERED' ? 'font-semibold text-emerald-700' : 'text-slate-400'}`}
-                  >
-                    배송 완료
-                  </p>
-                </div>
-              </div>
-              {deliveriesQuery.data?.content.map((delivery) => (
-                <div key={delivery.deliveryId} className="mt-5 rounded-xl bg-slate-50 p-4 text-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-semibold text-slate-700">배송 상태</span>
-                    <StatusBadge tone={deliveryStatusTone(delivery.status)}>
-                      {deliveryStatusLabel(delivery.status)}
-                    </StatusBadge>
+        {lastCancel && (
+          <div className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-800">
+            <p className="font-bold">취소된 상품이 있어요.</p>
+            <p className="mt-1 text-xs text-rose-700">
+              취소 금액 {money(order.canceledAmount)}, {formatApplicationDate(lastCancel.canceledAt)} 처리
+            </p>
+          </div>
+        )}
+        <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_320px] lg:items-start">
+          <div className="space-y-5">
+            {order.deliveryGroups.map((group, groupIndex) => {
+              const delivery = deliveries.find((item) => item.deliveryGroupId === group.deliveryGroupId)
+              const refundDaysLeft = daysLeft(delivery?.deliveredAt, REFUND_WINDOW_DAYS)
+              return (
+                <section key={group.deliveryGroupId} className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-bold">
+                      {order.deliveryGroups.length > 1 ? `배송 ${groupIndex + 1}` : '주문 상품'}
+                    </h2>
+                    {delivery?.trackingNumber && (
+                      <span className="text-xs text-slate-500">운송장 {delivery.trackingNumber}</span>
+                    )}
                   </div>
-                  <div className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
-                    <span>운송장 번호: {delivery.trackingNumber ?? '아직 등록되지 않았습니다.'}</span>
-                    <span>배송 완료: {delivery.deliveredAt ? formatApplicationDate(delivery.deliveredAt) : '-'}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
+                  {isPaid && (
+                    <div className="mt-5">
+                      <OrderStepper status={group.groupStatus} />
+                    </div>
+                  )}
+                  <ul className="mt-5 divide-y divide-slate-100">
+                    {group.items.map((item) => {
+                      const status = orderItemStatus(item.itemStatus, group.groupStatus, order.orderStatus)
+                      const refund = refunds.find((current) => current.orderItemId === item.orderItemId && current.status === 'REQUESTED')
+                      const lastRefund = refunds.filter((current) => current.orderItemId === item.orderItemId).at(-1)
+                      const canConfirm = item.itemStatus === 'ORDERED' && group.groupStatus === 'DELIVERED'
+                      const canRefund = canConfirm && item.refundable && !refund && (refundDaysLeft ?? 0) > 0
+                      return (
+                        <li key={item.orderItemId} className="py-4 first:pt-0 last:pb-0">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-950">{item.productName}</p>
+                              <p className="mt-1 text-sm text-slate-500">
+                                {money(item.unitPrice)} × {item.quantity.toLocaleString('ko-KR')}개
+                              </p>
+                            </div>
+                            <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                          </div>
+                          {lastRefund?.status === 'REJECTED' && (
+                            <p className="mt-2 text-xs text-rose-700">환불이 거절됐어요. 사유: {lastRefund.rejectionReason ?? '-'}</p>
+                          )}
+                          {(canConfirm || refund) && (
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              {canConfirm && (
+                                <button
+                                  type="button"
+                                  disabled={confirmOrderItemMutation.isPending}
+                                  onClick={() => orderId && confirmOrderItemMutation.mutate({ orderId, orderItemId: item.orderItemId })}
+                                  className="rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                                >
+                                  구매확정
+                                </button>
+                              )}
+                              {canRefund && refundingItemId !== item.orderItemId && (
+                                <button type="button" onClick={() => setRefundingItemId(item.orderItemId)} className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-700">
+                                  환불 요청
+                                </button>
+                              )}
+                              {refund && (
+                                <button
+                                  type="button"
+                                  disabled={cancelRefundMutation.isPending}
+                                  onClick={() => cancelRefundMutation.mutate(refund.refundId)}
+                                  className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-700 disabled:opacity-50"
+                                >
+                                  환불 요청 취소
+                                </button>
+                              )}
+                              {canConfirm && refundDaysLeft !== null && (
+                                <span className="text-xs text-slate-500">
+                                  {refundDaysLeft > 0 ? `환불 요청은 ${refundDaysLeft}일 남았어요` : '환불 요청 기간(배송 완료 후 7일)이 지났어요'}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {refundingItemId === item.orderItemId && (
+                            <RefundForm orderItemId={item.orderItemId} onDone={() => setRefundingItemId(null)} />
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </section>
+              )
+            })}
+            {confirmOrderItemMutation.isError && (
+              <p className="text-sm text-red-600">{errorMessage(confirmOrderItemMutation.error, '구매확정에 실패했어요. 잠시 후 다시 시도해 주세요.')}</p>
+            )}
+            {cancelRefundMutation.isError && (
+              <p className="text-sm text-red-600">{errorMessage(cancelRefundMutation.error, '환불 요청을 취소하지 못했어요.')}</p>
+            )}
+          </div>
           <aside className="rounded-2xl bg-slate-950 p-6 text-white">
             <h2 className="font-bold">결제 금액</h2>
-            <div className="mt-5 space-y-3 text-sm text-slate-300">
+            <dl className="mt-5 space-y-3 text-sm text-slate-300">
               <div className="flex justify-between">
-                <span>상품 금액</span>
-                <span>25,800원</span>
+                <dt>상품 금액</dt>
+                <dd>{money(order.totalProductAmount)}</dd>
               </div>
               <div className="flex justify-between">
-                <span>배송비</span>
-                <span>3,000원</span>
+                <dt>배송비</dt>
+                <dd>{money(order.totalDeliveryFee)}</dd>
               </div>
+              {order.canceledAmount > 0 && (
+                <div className="flex justify-between text-rose-300">
+                  <dt>취소, 환불</dt>
+                  <dd>−{money(order.canceledAmount)}</dd>
+                </div>
+              )}
               <div className="flex justify-between border-t border-white/10 pt-3 text-base font-bold text-white">
-                <span>총 결제</span>
-                <span>28,800원</span>
+                <dt>총 결제</dt>
+                <dd>{money(order.totalPaymentAmount)}</dd>
               </div>
-            </div>
-            <button
-              type="button"
-              disabled={!canConfirmOrderItem || confirmOrderItemMutation.isPending}
-              onClick={() =>
-                orderId &&
-                firstOrderItemId &&
-                confirmOrderItemMutation.mutate({ orderId, orderItemId: firstOrderItemId })
-              }
-              className="mt-7 w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
-            >
-              {confirmOrderItemMutation.isPending
-                ? '구매확정 처리 중...'
-                : firstOrderItem?.itemStatus === 'CONFIRMED'
-                  ? '구매확정 완료'
-                  : '구매확정'}
-            </button>
-            {canCancelOrder && (
+            </dl>
+            <dl className="mt-6 space-y-1 border-t border-white/10 pt-4 text-xs text-slate-400">
+              <div>
+                <dt className="inline">받는 분 </dt>
+                <dd className="inline text-slate-200">{order.recipient.recipientName}</dd>
+              </div>
+              <div>
+                <dt className="inline">주소 </dt>
+                <dd className="inline text-slate-200">{order.recipient.addressBase} {order.recipient.addressDetail}</dd>
+              </div>
+            </dl>
+            {cancelableItemIds.length > 0 && (
               <>
                 <button
                   type="button"
                   disabled={cancelOrderMutation.isPending}
                   onClick={() => {
                     if (!orderId) return
-                    if (!window.confirm('배송 전에 이 주문을 취소하시겠습니까?')) return
-                    cancelOrderMutation.mutate({
-                      orderId,
-                      orderItemIds: cancelableOrderItemIds,
-                    })
+                    if (!window.confirm('발송 전 상품을 모두 취소할까요? 결제한 금액은 환불돼요.')) return
+                    cancelOrderMutation.mutate({ orderId, orderItemIds: cancelableItemIds })
                   }}
-                  className="mt-3 w-full rounded-xl border border-rose-300 px-4 py-3 text-sm font-bold text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="mt-6 w-full rounded-xl border border-rose-300/60 px-4 py-3 text-sm font-bold text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {cancelOrderMutation.isPending ? '구매 취소 중...' : '구매 취소'}
+                  {cancelOrderMutation.isPending ? '취소하는 중' : '주문 취소'}
                 </button>
-                {cancelOrderMutation.isSuccess && (
-                  <p className="mt-3 text-xs text-emerald-300">구매 취소가 완료되었습니다.</p>
-                )}
-                {cancelOrderMutation.isError && (
-                  <p className="mt-3 text-xs text-rose-300">구매 취소에 실패했습니다. 잠시 후 다시 시도해주세요.</p>
-                )}
+                <p className="mt-2 text-xs text-slate-400">발송 전까지만 취소할 수 있어요. 발송 뒤에는 배송 완료 후 환불을 요청해 주세요.</p>
               </>
             )}
-            {!canConfirmOrderItem && firstOrderItem?.itemStatus !== 'CONFIRMED' && (
-              <p className="mt-3 text-xs text-slate-400">배송 완료된 상품만 구매확정할 수 있습니다.</p>
-            )}
-            {confirmOrderItemMutation.isSuccess && (
-              <p className="mt-3 text-xs text-emerald-300">구매확정이 완료됐습니다.</p>
-            )}
-            {confirmOrderItemMutation.isError && (
-              <p className="mt-3 text-xs text-rose-300">구매확정에 실패했습니다. 잠시 후 다시 시도해주세요.</p>
-            )}
-            {currentRefund?.status === 'REQUESTED' ? (
-              <button
-                type="button"
-                disabled={cancelRefundMutation.isPending}
-                onClick={() => cancelRefundMutation.mutate(currentRefund.refundId)}
-                className="mt-7 w-full rounded-xl border border-white/20 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
-              >
-                {cancelRefundMutation.isPending ? '환불 취소 중...' : '환불 요청 취소'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!canRequestRefund || refundMutation.isPending}
-                onClick={() =>
-                  firstOrderItemId &&
-                  refundMutation.mutate({
-                    orderItemId: firstOrderItemId,
-                    reason: '고객 환불 요청',
-                  })
-                }
-                className="mt-7 w-full rounded-xl bg-white px-4 py-3 text-sm font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {refundMutation.isPending
-                  ? '환불 요청 중...'
-                  : !deliveryCompleted
-                    ? '배송 완료 후 환불 요청'
-                    : firstOrderItem?.refundable === false
-                      ? '환불 불가'
-                      : currentRefund?.status === 'CANCELED'
-                        ? '환불 다시 요청'
-                        : '환불 요청'}
-              </button>
-            )}
-            {!canRequestRefund && currentRefund?.status !== 'REQUESTED' && !refundMutation.isPending && (
-              <p className="mt-3 text-xs text-slate-400">
-                배송 완료된 환불 가능한 주문 상품에서만 요청할 수 있습니다.
-              </p>
-            )}
-            {refundMutation.isSuccess && (
-              <p className="mt-3 text-xs text-emerald-300">환불 요청이 접수됐습니다.</p>
-            )}
-            {currentRefund && currentRefund.status !== 'REQUESTED' && (
-              <p className="mt-3 text-xs text-slate-400">환불 상태: {currentRefund.status}</p>
-            )}
-            {refundMutation.isError && (
-              <p className="mt-3 text-xs text-rose-300">
-                환불 요청에 실패했습니다. 잠시 후 다시 시도해 주세요.
-              </p>
+            {cancelOrderMutation.isError && (
+              <p className="mt-3 text-xs text-rose-300">{errorMessage(cancelOrderMutation.error, '주문을 취소하지 못했어요. 잠시 후 다시 시도해 주세요.')}</p>
             )}
           </aside>
         </div>
@@ -1521,6 +1623,7 @@ function OrderDetailPage() {
 
 function CheckoutPage() {
   const location = useLocation()
+  const navigate = useNavigate()
   const orderMutation = useCreateOrder()
   const timeDealOrderMutation = useCreateTimeDealOrder()
   const paymentMutation = usePreparePayment()
@@ -1541,23 +1644,14 @@ function CheckoutPage() {
       ? productFromApi(productQuery.data)
       : null
   const quantity = state?.quantity ?? 1
-  const [recipient, setRecipient] = useState<Recipient>(() => {
-    const saved = localStorage.getItem('parut.checkout.recipient')
-    if (saved) {
-      try {
-        return JSON.parse(saved)
-      } catch {
-        localStorage.removeItem('parut.checkout.recipient')
-      }
-    }
-    return {
-      recipientName: '',
-      recipientPhone: '',
-      zipCode: '',
-      addressBase: '',
-      addressDetail: '',
-      deliveryRequest: '',
-    }
+  // 받는 분 정보는 브라우저에 남기지 않는다. 저장된 기본 배송지를 먼저 채운다
+  const [recipient, setRecipient] = useState<Recipient>({
+    recipientName: '',
+    recipientPhone: '',
+    zipCode: '',
+    addressBase: '',
+    addressDetail: '',
+    deliveryRequest: '',
   })
   const [validationError, setValidationError] = useState<string | null>(null)
   const [paymentProcessing, setPaymentProcessing] = useState(false)
@@ -1566,7 +1660,6 @@ function CheckoutPage() {
     ...recipient,
     recipientName: recipient.recipientName || userQuery.data?.name || '',
   }
-  const serializedRecipient = JSON.stringify(effectiveRecipient)
   const savedAddresses = addressesQuery.data ?? []
 
   function applySavedAddress(address: (typeof savedAddresses)[number]) {
@@ -1600,35 +1693,72 @@ function CheckoutPage() {
   }, [locationState])
 
   useEffect(() => {
-    if (isAuthenticated) {
-      localStorage.setItem('parut.checkout.recipient', serializedRecipient)
-    }
-  }, [isAuthenticated, serializedRecipient])
+    localStorage.removeItem('parut.checkout.recipient')
+  }, [])
+
+  // 기본 배송지가 있으면 처음 한 번 채운다
+  const defaultAddress = savedAddresses.find((address) => address.defaultAddress) ?? savedAddresses[0]
+  useEffect(() => {
+    if (defaultAddress && selectedAddressId === null && !recipient.addressBase) applySavedAddress(defaultAddress)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultAddress?.addressId])
+
+  // 백엔드 검증과 같은 필수값: 받는 분, 연락처, 우편번호, 기본 주소
+  function validateRecipient() {
+    if (!effectiveRecipient.recipientName.trim()) return '받는 분을 입력해 주세요.'
+    if (!/^0\d{1,2}-?\d{3,4}-?\d{4}$/.test(effectiveRecipient.recipientPhone.trim())) return '연락처를 010-1234-5678 형식으로 입력해 주세요.'
+    if (!effectiveRecipient.zipCode.trim()) return '우편번호를 입력해 주세요.'
+    if (!effectiveRecipient.addressBase.trim()) return '기본 주소를 입력해 주세요.'
+    return null
+  }
 
   async function submitOrder() {
     if (!product) return
     setValidationError(null)
-    localStorage.setItem('parut.checkout.recipient', JSON.stringify(effectiveRecipient))
-    const created = isTimeDeal
-      ? await timeDealOrderMutation.mutateAsync({
-          timeDealId: product.id,
-          quantity,
-          recipient: effectiveRecipient,
-        })
-      : await orderMutation.mutateAsync({
-          items: [{ productId: product.productId ?? product.id, quantity }],
-          recipient: effectiveRecipient,
-        })
-    const paymentReady = await paymentMutation.mutateAsync({
-      orderId: created.orderId,
-      paymentMethod: 'TOSS_PAY',
-    })
+    const invalid = validateRecipient()
+    if (invalid) {
+      setValidationError(invalid)
+      return
+    }
+    // 결제 키를 먼저 확인해야 결제창을 못 열 때 주문만 남지 않는다
+    const customerKey = userQuery.data?.id
+    if (!customerKey) {
+      setValidationError('회원 정보를 확인하지 못했어요. 다시 로그인해 주세요.')
+      return
+    }
+
+    let created: { orderId: string }
+    let paymentReady: Awaited<ReturnType<typeof paymentMutation.mutateAsync>>
+    try {
+      created = isTimeDeal
+        ? await timeDealOrderMutation.mutateAsync({
+            timeDealId: product.id,
+            quantity,
+            recipient: effectiveRecipient,
+          })
+        : await orderMutation.mutateAsync({
+            items: [{ productId: product.productId ?? product.id, quantity }],
+            recipient: effectiveRecipient,
+          })
+      paymentReady = await paymentMutation.mutateAsync({
+        orderId: created.orderId,
+        paymentMethod: 'TOSS_PAY',
+      })
+    } catch (error) {
+      setValidationError(errorMessage(error, '주문을 만들지 못했어요. 잠시 후 다시 시도해 주세요.'))
+      return
+    }
 
     sessionStorage.setItem(pendingPaymentOrderKey, created.orderId)
 
-    const customerKey = userQuery.data?.id
-    if (!customerKey) {
-      setValidationError('회원 정보를 확인하지 못했습니다. 다시 로그인해주세요.')
+    // 데모 모드: 실제 결제창 대신 결제 승인 화면으로 바로 넘긴다
+    if (isDemo) {
+      const params = new URLSearchParams({
+        paymentKey: `demo-${created.orderId}`,
+        orderId: paymentReady.tossOrderId,
+        amount: String(paymentReady.amount),
+      })
+      navigate(`/payment/success?${params.toString()}`)
       return
     }
 
@@ -1649,41 +1779,31 @@ function CheckoutPage() {
             successUrl: paymentReady.successUrl,
             failUrl: paymentReady.failUrl,
           })
-        } catch (error) {
-          console.error('[Toss Payment] requestPayment failed', error)
-          setValidationError('결제 요청에 실패했습니다. 잠시 후 다시 시도해주세요.')
+        } catch {
+          setValidationError('결제 요청에 실패했어요. 잠시 후 다시 시도해 주세요.')
         }
       })
       paymentWindow.on('cancel', async () => {
         try {
           await cancelUnpaidOrder(created.orderId)
           sessionStorage.removeItem(pendingPaymentOrderKey)
-          setValidationError('결제가 취소되어 주문과 재고 예약을 해제했습니다.')
-        } catch (error) {
-          console.error('[Toss Payment] cancel order failed', error)
-          setValidationError('결제는 취소되었지만 주문 취소에 실패했습니다. 주문 내역을 확인해주세요.')
+          setValidationError('결제를 취소해서 주문과 재고 예약도 풀었어요.')
+        } catch {
+          setValidationError('결제는 취소됐지만 주문은 남아 있어요. 주문 내역에서 취소해 주세요.')
         }
       })
       setPaymentProcessing(false)
-    } catch (error) {
-      console.error('[Toss Payment] renderPaymentWindow failed', error)
+    } catch {
       setPaymentProcessing(false)
-      setValidationError('결제창을 열지 못했습니다. 잠시 후 다시 시도해주세요.')
+      setValidationError('결제창을 열지 못했어요. 잠시 후 다시 시도해 주세요.')
     }
   }
 
   if (!isAuthenticated) {
     return (
       <PublicLayout>
-        <main className="mx-auto max-w-xl px-5 py-28 text-center">
-          <h1 className="text-2xl font-black text-slate-950">로그인이 필요합니다</h1>
-          <p className="mt-3 text-sm text-slate-500">주문을 진행하려면 먼저 로그인해 주세요.</p>
-          <Link
-            to="/login"
-            className="mt-7 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white"
-          >
-            로그인하러 가기
-          </Link>
+        <main className="mx-auto max-w-xl px-5 py-12">
+          <LoginRequired message="로그인하면 주문할 수 있어요." />
         </main>
       </PublicLayout>
     )
@@ -1701,12 +1821,12 @@ function CheckoutPage() {
     return (
       <PublicLayout>
         <main className="mx-auto max-w-xl px-5 py-28 text-center">
-          <h1 className="text-2xl font-black text-slate-950">주문 상품을 찾을 수 없습니다</h1>
+          <h1 className="text-2xl font-black text-slate-950">주문할 상품을 찾을 수 없어요</h1>
           <Link
             to={isTimeDeal ? '/time-deals' : '/products'}
             className="mt-7 inline-flex font-bold text-emerald-700"
           >
-            목록으로 돌아가기
+            목록으로
           </Link>
         </main>
       </PublicLayout>
@@ -1714,8 +1834,7 @@ function CheckoutPage() {
   }
 
   const productAmount = product.price * quantity
-  const deliveryFee = 3_000
-  const totalAmount = productAmount + deliveryFee
+  const totalAmount = productAmount + DELIVERY_FEE_PER_SELLER
   const orderPending =
     orderMutation.isPending ||
     timeDealOrderMutation.isPending ||
@@ -1728,20 +1847,14 @@ function CheckoutPage() {
       <PublicLayout>
         <main className="mx-auto flex max-w-xl flex-col items-center px-5 py-28 text-center">
           <div className="h-14 w-14 animate-spin rounded-full border-4 border-emerald-100 border-t-emerald-700" />
-          <h1 className="mt-7 text-2xl font-black">결제창을 준비하고 있어요</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-500">
-            Toss 결제창을 준비하고 있습니다.
-            <br />
-            잠시만 기다려 주세요.
-          </p>
+          <h1 className="mt-7 text-2xl font-black">결제창을 여는 중이에요</h1>
         </main>
       </PublicLayout>
     )
   return (
     <PublicLayout>
       <main className="mx-auto max-w-5xl px-5 py-12 sm:px-8">
-        <p className="text-sm font-bold text-emerald-700">CHECKOUT</p>
-        <h1 className="mt-2 text-3xl font-black">주문 확인</h1>
+        <h1 className="text-3xl font-black">주문하기</h1>
         <div className="mt-8 grid gap-5 lg:grid-cols-[1fr_320px]">
           <section className="space-y-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-6">
@@ -1753,7 +1866,7 @@ function CheckoutPage() {
                 <div>
                   <p className="font-bold">{product.name}</p>
                   <p className="mt-1 text-sm text-slate-500">
-                    {product.unit} · {quantity}개
+                    {product.unit}, {quantity.toLocaleString('ko-KR')}개
                   </p>
                 </div>
                 <strong className="ml-auto">{money(productAmount)}</strong>
@@ -1784,81 +1897,53 @@ function CheckoutPage() {
                         <span className="ml-2 text-xs font-semibold text-emerald-700">기본</span>
                       )}
                       <span className="mt-1 block text-xs text-slate-500">
-                        {address.recipientName} · {address.addressBase} {address.addressDetail}
+                        {address.recipientName}, {address.addressBase} {address.addressDetail}
                       </span>
                     </button>
                   ))}
                 </div>
               )}
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                <input
-                  className="rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500"
-                  placeholder="받는 분"
-                  disabled={checkoutDataLoading || orderPending}
-                  value={effectiveRecipient.recipientName}
-                  onChange={(event) =>
-                    setRecipient({ ...recipient, recipientName: event.target.value })
-                  }
-                />
-                <input
-                  className="rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500"
-                  placeholder="연락처"
-                  disabled={checkoutDataLoading || orderPending}
-                  value={recipient.recipientPhone}
-                  onChange={(event) =>
-                    setRecipient({ ...recipient, recipientPhone: event.target.value })
-                  }
-                />
-                <input
-                  className="rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500"
-                  placeholder="우편번호"
-                  disabled={checkoutDataLoading || orderPending}
-                  value={recipient.zipCode}
-                  onChange={(event) => setRecipient({ ...recipient, zipCode: event.target.value })}
-                />
-                <input
-                  className="sm:col-span-2 rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500"
-                  placeholder="기본 주소"
-                  disabled={checkoutDataLoading || orderPending}
-                  value={recipient.addressBase}
-                  onChange={(event) =>
-                    setRecipient({ ...recipient, addressBase: event.target.value })
-                  }
-                />
-                <input
-                  className="sm:col-span-2 rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500"
-                  placeholder="상세 주소"
-                  disabled={checkoutDataLoading || orderPending}
-                  value={recipient.addressDetail}
-                  onChange={(event) =>
-                    setRecipient({ ...recipient, addressDetail: event.target.value })
-                  }
-                />
-                <input
-                  className="sm:col-span-2 rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500"
-                  placeholder="배송 요청사항 (선택)"
-                  disabled={checkoutDataLoading || orderPending}
-                  value={recipient.deliveryRequest}
-                  onChange={(event) =>
-                    setRecipient({ ...recipient, deliveryRequest: event.target.value })
-                  }
-                />
+                {([
+                  ['recipientName', '받는 분', 'name', false, true],
+                  ['recipientPhone', '연락처', 'tel', false, true],
+                  ['zipCode', '우편번호', 'postal-code', false, true],
+                  ['addressBase', '기본 주소', 'address-line1', true, true],
+                  ['addressDetail', '상세 주소', 'address-line2', true, false],
+                  ['deliveryRequest', '배송 요청사항 (선택)', 'off', true, false],
+                ] as const).map(([key, label, autoComplete, wide, required]) => (
+                  <label key={key} className={`block text-xs font-semibold text-slate-600 ${wide ? 'sm:col-span-2' : ''}`}>
+                    {label}
+                    <input
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-normal text-slate-900 outline-none focus:border-emerald-500"
+                      autoComplete={autoComplete}
+                      inputMode={key === 'recipientPhone' || key === 'zipCode' ? 'numeric' : undefined}
+                      required={required}
+                      disabled={checkoutDataLoading || orderPending}
+                      value={key === 'recipientName' ? effectiveRecipient.recipientName : (recipient[key] ?? '')}
+                      onChange={(event) => {
+                        setSelectedAddressId(null)
+                        setRecipient({ ...recipient, [key]: event.target.value })
+                      }}
+                    />
+                  </label>
+                ))}
                 <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-slate-500">입력한 배송지를 다음 주문에도 사용할 수 있습니다.</p>
+                  <p className="text-xs text-slate-500">저장해 두면 다음 주문에서 고르기만 하면 돼요.</p>
                   <button
                     type="button"
                     disabled={checkoutDataLoading || orderPending || createAddressMutation.isPending || !effectiveRecipient.addressBase}
                     onClick={saveCurrentAddress}
                     className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {createAddressMutation.isPending ? '저장 중...' : '배송지 저장'}
+                    {createAddressMutation.isPending ? '저장하는 중' : '배송지 저장'}
                   </button>
                 </div>
                 {createAddressMutation.isSuccess && (
-                  <p className="sm:col-span-2 text-xs text-emerald-700">배송지를 저장했습니다.</p>
+                  <p className="sm:col-span-2 text-xs text-emerald-700">배송지를 저장했어요.</p>
                 )}
                 {addressesQuery.isError && (
-                  <p className="sm:col-span-2 text-xs text-red-600">저장 배송지를 불러오지 못했습니다.</p>
+                  <p className="sm:col-span-2 text-xs text-red-600">저장한 배송지를 불러오지 못했어요.</p>
                 )}
               </div>
             </div>
@@ -1872,28 +1957,22 @@ function CheckoutPage() {
               </div>
               <div className="flex justify-between">
                 <span>배송비</span>
-                <span>3,000원</span>
+                <span>{money(DELIVERY_FEE_PER_SELLER)}</span>
               </div>
               <div className="flex justify-between border-t border-white/10 pt-3 text-base font-bold text-white">
                 <span>총 결제 금액</span>
                 <span>{money(totalAmount)}</span>
               </div>
             </div>
-            {(orderMutation.isError ||
-              timeDealOrderMutation.isError ||
-              paymentMutation.isError) && (
-              <p className="mt-4 text-xs text-red-300">
-                주문 또는 결제 준비에 실패했습니다. 로그인 상태와 백엔드 응답을 확인해주세요.
-              </p>
-            )}
-            {validationError && <p className="mt-4 text-xs text-red-300">{validationError}</p>}
+            {validationError && <p role="alert" className="mt-4 text-xs text-red-300">{validationError}</p>}
+            {isDemo && <p className="mt-4 text-xs leading-5 text-slate-400">데모라서 실제 결제창 없이 바로 결제 완료로 넘어가요.</p>}
             <button
               type="button"
               disabled={checkoutDataLoading || orderPending}
               onClick={() => void submitOrder()}
               className="mt-7 w-full rounded-xl bg-emerald-400 px-4 py-3.5 text-sm font-black text-emerald-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {checkoutDataLoading ? '배송지 정보를 불러오는 중...' : orderPending ? '주문 처리 중...' : `${money(totalAmount)} 결제 준비`}
+              {checkoutDataLoading ? '배송지를 불러오는 중' : orderPending ? '주문하는 중' : `${money(totalAmount)} 결제하기`}
             </button>
           </aside>
         </div>
@@ -1928,8 +2007,7 @@ function PaymentSuccessPage() {
       await confirmPaymentMutation.mutateAsync({ paymentKey, tossOrderId, amount })
       sessionStorage.removeItem(pendingPaymentOrderKey)
       setConfirmationStatus('success')
-    } catch (error) {
-      console.error('[Toss Payment] confirmPayment failed', error)
+    } catch {
       setConfirmationStatus('error')
     }
   }, [amount, confirmPaymentMutation, paymentKey, tossOrderId])
@@ -1952,20 +2030,20 @@ function PaymentSuccessPage() {
           </div>
           <h1 className="mt-6 text-2xl font-black text-slate-950">
             {!hasValidPaymentParams
-              ? '결제 정보를 확인할 수 없습니다'
+              ? '결제 정보를 확인할 수 없어요'
               : confirmationSuccess
-                ? '결제가 완료되었습니다'
+                ? '결제가 끝났어요'
                 : confirmationError
-                  ? '결제 확정에 실패했습니다'
-                  : '결제를 확정하고 있습니다'}
+                  ? '결제를 확정하지 못했어요'
+                  : '결제를 확정하는 중이에요'}
           </h1>
           <p className="mt-3 text-sm leading-6 text-slate-500">
             {!hasValidPaymentParams
-              ? '결제 결과 정보가 누락되었습니다. 주문 내역에서 상태를 확인해주세요.'
+              ? '결제 결과가 전달되지 않았어요. 주문 내역에서 상태를 확인해 주세요.'
               : confirmationSuccess
-                ? '결제와 주문 처리가 완료되었습니다.'
+                ? '판매자가 상품을 준비하면 주문 내역에서 배송 상태를 볼 수 있어요.'
                 : confirmationError
-                  ? '결제 정보는 확인되었지만 최종 승인에 실패했습니다. 잠시 후 다시 시도해주세요.'
+                  ? '결제 정보는 확인했지만 최종 승인이 안 됐어요. 잠시 후 다시 시도해 주세요.'
                   : '잠시만 기다려 주세요.'}
           </p>
           {hasValidPaymentParams && (
@@ -2027,12 +2105,11 @@ function PaymentFailPage() {
       .then((canceled) => {
         sessionStorage.removeItem(pendingPaymentOrderKey)
         setOrderCancellationMessage(
-          canceled ? '결제 실패로 주문과 재고 예약을 해제했습니다.' : '주문 상태를 확인했습니다.',
+          canceled ? '결제가 안 돼서 주문을 취소하고 잡아 둔 재고를 풀었어요.' : '주문 상태를 확인했어요.',
         )
       })
-      .catch((error) => {
-        console.error('[Toss Payment] fail-page order cancel failed', error)
-        setOrderCancellationMessage('결제는 실패했지만 주문 취소 상태를 확인해주세요.')
+      .catch(() => {
+        setOrderCancellationMessage('주문이 취소됐는지 주문 내역에서 확인해 주세요.')
       })
   }, [])
 
@@ -2041,8 +2118,8 @@ function PaymentFailPage() {
       <main className="mx-auto max-w-xl px-5 py-20 sm:py-28">
         <section className="rounded-3xl border border-orange-200 bg-white p-7 text-center shadow-sm sm:p-10">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-orange-100 text-3xl">!</div>
-          <h1 className="mt-6 text-2xl font-black text-slate-950">결제가 취소되었거나 실패했습니다</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-500">결제 확정은 처리되지 않았습니다. 결제 정보를 확인한 후 다시 시도해주세요.</p>
+          <h1 className="mt-6 text-2xl font-black text-slate-950">결제가 취소됐거나 실패했어요</h1>
+          <p className="mt-3 text-sm leading-6 text-slate-500">결제는 처리되지 않았어요. 결제 정보를 확인하고 다시 시도해 주세요.</p>
           {orderCancellationMessage && <p className="mt-3 text-sm font-semibold text-emerald-700">{orderCancellationMessage}</p>}
           {(code || message || tossOrderId) && (
             <div className="mt-7 space-y-3 rounded-2xl bg-slate-50 p-5 text-left text-sm">
@@ -2056,70 +2133,6 @@ function PaymentFailPage() {
             <Link to="/orders" className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50">주문 내역 보기</Link>
           </div>
         </section>
-      </main>
-    </PublicLayout>
-  )
-}
-
-function CartPage() {
-  const isAuthenticated = Boolean(authStorage.getAccessToken())
-  const cartItems = [
-    { product: products[0], quantity: 1 },
-    { product: products[1], quantity: 2 },
-  ]
-  const totalAmount = cartItems.reduce(
-    (total, item) => total + item.product.price * item.quantity,
-    0,
-  )
-
-  return (
-    <PublicLayout>
-      <main className="mx-auto max-w-5xl px-5 py-12 sm:px-8">
-        <p className="text-sm font-bold text-emerald-700">MY PARUT</p>
-        <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-950">장바구니</h1>
-        {!isAuthenticated ? (
-          <div className="mt-8 rounded-2xl border border-emerald-100 bg-emerald-50 px-6 py-16 text-center">
-            <div className="text-5xl">🔐</div>
-            <h2 className="mt-5 text-xl font-black text-slate-950">로그인이 필요한 기능입니다</h2>
-            <p className="mt-3 text-sm text-slate-600">장바구니는 로그인 후 이용할 수 있습니다.</p>
-            <Link
-              to="/login"
-              className="mt-7 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-800"
-            >
-              로그인하러 가기
-            </Link>
-          </div>
-        ) : (
-          <>
-            <div className="mt-5 rounded-xl border border-orange-100 bg-orange-50 px-4 py-3 text-sm text-orange-800">
-              장바구니 API가 아직 구현되지 않아 샘플 상품을 표시하고 있습니다. 현재 상품
-              추가·삭제·수량 변경은 지원하지 않습니다.
-            </div>
-            <div className="mt-6 space-y-4">
-              {cartItems.map(({ product, quantity }) => (
-                <div
-                  key={product.id}
-                  className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5"
-                >
-                  <div className="w-24 shrink-0">
-                    <ProductVisual product={product} compact showTimeDealBadge={false} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-bold text-slate-950">{product.name}</p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {product.unit} · {quantity}개
-                    </p>
-                  </div>
-                  <strong className="shrink-0">{money(product.price * quantity)}</strong>
-                </div>
-              ))}
-            </div>
-            <div className="mt-6 flex items-center justify-between rounded-2xl bg-slate-950 p-6 text-white">
-              <span className="text-sm text-slate-300">샘플 장바구니 금액</span>
-              <strong className="text-xl">{money(totalAmount)}</strong>
-            </div>
-          </>
-        )}
       </main>
     </PublicLayout>
   )
@@ -2141,7 +2154,10 @@ function AuthPage() {
         ? adminLogin({ username: form.username, password: form.password })
         : login({ username: form.username, password: form.password })
     },
-    onSuccess: () => navigate(isSignup ? '/login' : isAdminLogin ? '/admin' : '/'),
+    onSuccess: () => {
+      notifyAuthChange()
+      navigate(isSignup ? '/login' : isAdminLogin ? '/admin' : '/')
+    },
   })
 
   return (
@@ -2158,14 +2174,14 @@ function AuthPage() {
           parut<span className="text-orange-500">.</span>
         </Link>
         <h1 className="mt-10 text-3xl font-black">
-          {isSignup ? '파릇한 시작' : isAdminLogin ? '관리자 로그인' : '다시 만나요'}
+          {isSignup ? '회원가입' : isAdminLogin ? '관리자 로그인' : '로그인'}
         </h1>
         <p className="mt-2 text-sm text-slate-500">
           {isSignup
-            ? '파릇 서비스에 가입해보세요.'
+            ? '아이디와 비밀번호만 있으면 가입할 수 있어요.'
             : isAdminLogin
-              ? 'Parut 운영자 계정으로 로그인하세요.'
-              : '파릇한 장보기를 시작해보세요.'}
+              ? '운영자 계정으로 로그인해 주세요.'
+              : '로그인하면 타임딜 주문과 오픈 알림을 쓸 수 있어요.'}
         </p>
         <form
           className="mt-8 space-y-3"
@@ -2174,33 +2190,47 @@ function AuthPage() {
             mutation.mutate()
           }}
         >
+          {isDemo && (
+            <p className="rounded-xl bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-800">
+              데모에서는 화면 맨 위 바에서 구매자, 판매자, 관리자를 눌러 바로 들어갈 수 있어요.
+            </p>
+          )}
           {isSignup && (
+            <label className="block text-xs font-bold text-slate-600">
+              이름
+              <input
+                required
+                autoComplete="name"
+                value={form.name}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+                className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm font-normal outline-none focus:border-emerald-500"
+              />
+            </label>
+          )}
+          <label className="block text-xs font-bold text-slate-600">
+            아이디
             <input
               required
-              value={form.name}
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-              className="w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm outline-none focus:border-emerald-500"
-              placeholder="이름"
+              autoComplete="username"
+              value={form.username}
+              onChange={(event) => setForm({ ...form, username: event.target.value })}
+              className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm font-normal outline-none focus:border-emerald-500"
             />
-          )}
-          <input
-            required
-            value={form.username}
-            onChange={(event) => setForm({ ...form, username: event.target.value })}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm outline-none focus:border-emerald-500"
-            placeholder="아이디"
-          />
-          <input
-            required
-            value={form.password}
-            onChange={(event) => setForm({ ...form, password: event.target.value })}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm outline-none focus:border-emerald-500"
-            placeholder="비밀번호"
-            type="password"
-          />
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            비밀번호
+            <input
+              required
+              autoComplete={isSignup ? 'new-password' : 'current-password'}
+              value={form.password}
+              onChange={(event) => setForm({ ...form, password: event.target.value })}
+              className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm font-normal outline-none focus:border-emerald-500"
+              type="password"
+            />
+          </label>
           {mutation.isError && (
-            <p className="text-xs text-red-600">
-              요청에 실패했습니다. 백엔드 연결과 입력값을 확인해주세요.
+            <p role="alert" className="text-xs text-red-600">
+              {errorMessage(mutation.error, isSignup ? '가입하지 못했어요. 입력한 내용을 확인해 주세요.' : '아이디나 비밀번호가 맞지 않아요.')}
             </p>
           )}
           <button
@@ -2208,7 +2238,7 @@ function AuthPage() {
             className="w-full rounded-xl bg-emerald-700 py-3.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {mutation.isPending
-              ? '처리 중...'
+              ? '처리 중'
               : isSignup
                 ? '회원가입'
                 : isAdminLogin
@@ -2308,11 +2338,9 @@ function MyPage() {
   if (!isAuthenticated) {
     return (
       <PublicLayout>
-        <main className="mx-auto max-w-xl px-5 py-20 text-center sm:px-8">
-          <h1 className="text-3xl font-black">로그인이 필요한 기능입니다</h1>
-          <Link to="/login" className="mt-8 inline-flex rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white">
-            로그인하러 가기
-          </Link>
+        <main className="mx-auto max-w-xl px-5 py-12 sm:px-8">
+          <h1 className="text-3xl font-black">마이페이지</h1>
+          <LoginRequired message="로그인하면 내 정보와 배송지를 관리할 수 있어요." />
         </main>
       </PublicLayout>
     )
@@ -2355,8 +2383,7 @@ function MyPage() {
   return (
     <PublicLayout>
       <main className="mx-auto max-w-5xl px-5 py-12 sm:px-8">
-        <p className="text-sm font-bold text-emerald-700">MY PARUT</p>
-        <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-950">마이페이지</h1>
+        <h1 className="text-3xl font-black tracking-tight text-slate-950">마이페이지</h1>
         <div className="mt-8 grid gap-5 lg:grid-cols-[0.8fr_1.2fr]">
           <section className="rounded-2xl border border-slate-200 bg-white p-6">
             <h2 className="font-bold">내 정보</h2>
@@ -2373,28 +2400,33 @@ function MyPage() {
                 }}
               >
                 <p className="text-sm text-slate-500">아이디: {userQuery.data?.username}</p>
-                <input
-                  required
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm"
-                  placeholder="이름"
-                />
-                <input
-                  value={slackId}
-                  onChange={(event) => setSlackId(event.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm"
-                  placeholder="Slack ID (선택)"
-                />
+                <label className="block text-xs font-bold text-slate-600">
+                  이름
+                  <input
+                    required
+                    autoComplete="name"
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-normal"
+                  />
+                </label>
+                <label className="block text-xs font-bold text-slate-600">
+                  Slack ID <span className="font-normal text-slate-400">(선택)</span>
+                  <input
+                    value={slackId}
+                    onChange={(event) => setSlackId(event.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-normal"
+                  />
+                </label>
                 <button className="w-full rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white">
-                  {updateUserMutation.isPending ? '저장 중...' : '정보 저장'}
+                  {updateUserMutation.isPending ? '저장하는 중' : '정보 저장'}
                 </button>
-                {updateUserMutation.isSuccess && <p className="text-xs text-emerald-700">내 정보를 저장했습니다.</p>}
+                {updateUserMutation.isSuccess && <p className="text-xs text-emerald-700">내 정보를 저장했어요.</p>}
                 <button
                   type="button"
                   disabled={deleteUserMutation.isPending || !userQuery.data}
                   onClick={() => {
-                    if (userQuery.data && window.confirm('정말 탈퇴하시겠습니까?')) {
+                    if (userQuery.data && window.confirm('탈퇴하면 주문 내역과 배송지를 다시 볼 수 없어요. 탈퇴할까요?')) {
                       deleteUserMutation.mutate(userQuery.data.id, { onSuccess: () => void logout() })
                     }
                   }}
@@ -2409,14 +2441,14 @@ function MyPage() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold">배송지 관리</h2>
-                <p className="mt-1 text-sm text-slate-500">checkout에서 저장한 배송지를 관리합니다.</p>
+                <p className="mt-1 text-sm text-slate-500">주문할 때 고를 배송지를 미리 저장해 둘 수 있어요.</p>
               </div>
               <span className="text-xs text-slate-400">{addresses.length}개</span>
             </div>
             <div className="mt-5 space-y-3">
               {addressesQuery.isPending && <div className="h-24 animate-pulse rounded-xl bg-slate-100" />}
               {!addressesQuery.isPending && addresses.length === 0 && (
-                <p className="rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">저장된 배송지가 없습니다.</p>
+                <p className="rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">아직 저장한 배송지가 없어요.</p>
               )}
               {addresses.map((address) => (
                 <div
@@ -2436,7 +2468,7 @@ function MyPage() {
                       <button type="button" onClick={() => defaultAddressMutation.mutate(address.addressId)} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">기본으로 설정</button>
                     )}
                     <button type="button" onClick={() => startAddressEdit(address)} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">수정</button>
-                    <button type="button" onClick={() => { if (window.confirm('이 배송지를 삭제하시겠습니까?')) deleteAddressMutation.mutate(address.addressId) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600">삭제</button>
+                    <button type="button" onClick={() => { if (window.confirm('이 배송지를 삭제할까요?')) deleteAddressMutation.mutate(address.addressId) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600">삭제</button>
                   </div>
                 </div>
               ))}
@@ -2450,16 +2482,22 @@ function MyPage() {
                 ['zipCode', '우편번호'],
                 ['addressBase', '기본 주소'],
                 ['addressDetail', '상세 주소'],
-              ] as const).map(([field, placeholder]) => (
-                <input
-                  key={field}
-                  required={!['addressName', 'addressDetail'].includes(field)}
-                  value={addressForm[field]}
-                  onChange={(event) => setAddressForm((current) => ({ ...current, [field]: event.target.value }))}
-                  className="rounded-xl border border-slate-200 px-4 py-3 text-sm"
-                  placeholder={placeholder}
-                />
-              ))}
+              ] as const).map(([field, label]) => {
+                const optional = field === 'addressName' || field === 'addressDetail'
+                return (
+                  <label key={field} className={`block text-xs font-bold text-slate-600 ${field === 'addressBase' ? 'sm:col-span-2' : ''}`}>
+                    {label} {optional && <span className="font-normal text-slate-400">(선택)</span>}
+                    <input
+                      required={!optional}
+                      value={addressForm[field]}
+                      inputMode={field === 'recipientPhone' || field === 'zipCode' ? 'numeric' : undefined}
+                      autoComplete={field === 'recipientName' ? 'name' : field === 'recipientPhone' ? 'tel' : field === 'zipCode' ? 'postal-code' : field === 'addressBase' ? 'address-line1' : field === 'addressDetail' ? 'address-line2' : 'off'}
+                      onChange={(event) => setAddressForm((current) => ({ ...current, [field]: event.target.value }))}
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-normal"
+                    />
+                  </label>
+                )
+              })}
               {!editingAddressId && (
                 <label className="sm:col-span-2 flex items-center gap-2 text-sm text-slate-600">
                   <input type="checkbox" checked={addressForm.defaultAddress} onChange={(event) => setAddressForm((current) => ({ ...current, defaultAddress: event.target.checked }))} />
@@ -2467,7 +2505,7 @@ function MyPage() {
                 </label>
               )}
               <div className="sm:col-span-2 flex gap-2">
-                <button disabled={addressMutationPending} className="rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{addressMutationPending ? '저장 중...' : editingAddressId ? '배송지 수정' : '배송지 추가'}</button>
+                <button disabled={addressMutationPending} className="rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{addressMutationPending ? '저장하는 중' : editingAddressId ? '배송지 수정' : '배송지 추가'}</button>
                 {editingAddressId && <button type="button" onClick={resetAddressForm} className="rounded-xl bg-slate-100 px-4 py-3 text-sm font-bold text-slate-700">취소</button>}
               </div>
             </form>
@@ -2483,7 +2521,10 @@ function SellerLoginPage() {
   const [form, setForm] = useState({ username: '', password: '' })
   const mutation = useMutation({
     mutationFn: () => sellerLogin(form),
-    onSuccess: () => navigate('/seller'),
+    onSuccess: () => {
+      notifyAuthChange()
+      navigate('/seller')
+    },
   })
 
   return (
@@ -2499,9 +2540,8 @@ function SellerLoginPage() {
         <Link to="/" className="text-xl font-black text-emerald-700">
           parut<span className="text-orange-500">.</span>
         </Link>
-        <p className="mt-10 text-sm font-bold text-emerald-700">SELLER CENTER</p>
-        <h1 className="mt-2 text-3xl font-black">판매자 로그인</h1>
-        <p className="mt-2 text-sm text-slate-500">승인된 판매자 계정으로 로그인하세요.</p>
+        <h1 className="mt-10 text-3xl font-black">판매자 로그인</h1>
+        <p className="mt-2 text-sm text-slate-500">관리자 승인을 받은 판매자 계정으로 로그인해 주세요.</p>
         <form
           className="mt-8 space-y-3"
           onSubmit={(event) => {
@@ -2509,29 +2549,42 @@ function SellerLoginPage() {
             mutation.mutate()
           }}
         >
-          <input
-            value={form.username}
-            onChange={(event) => setForm({ ...form, username: event.target.value })}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm outline-none focus:border-emerald-500"
-            placeholder="판매자 아이디"
-          />
-          <input
-            value={form.password}
-            onChange={(event) => setForm({ ...form, password: event.target.value })}
-            className="w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm outline-none focus:border-emerald-500"
-            placeholder="비밀번호"
-            type="password"
-          />
+          {isDemo && (
+            <p className="rounded-xl bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-800">
+              데모에서는 화면 맨 위 바에서 판매자를 누르면 바로 들어갈 수 있어요.
+            </p>
+          )}
+          <label className="block text-xs font-bold text-slate-600">
+            판매자 아이디
+            <input
+              required
+              autoComplete="username"
+              value={form.username}
+              onChange={(event) => setForm({ ...form, username: event.target.value })}
+              className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm font-normal outline-none focus:border-emerald-500"
+            />
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            비밀번호
+            <input
+              required
+              autoComplete="current-password"
+              value={form.password}
+              onChange={(event) => setForm({ ...form, password: event.target.value })}
+              className="mt-1.5 w-full rounded-xl border border-slate-200 px-4 py-3.5 text-sm font-normal outline-none focus:border-emerald-500"
+              type="password"
+            />
+          </label>
           {mutation.isError && (
-            <p className="text-xs text-red-600">
-              판매자 로그인에 실패했습니다. 승인된 판매자 계정인지 확인해주세요.
+            <p role="alert" className="text-xs text-red-600">
+              {errorMessage(mutation.error, '로그인하지 못했어요. 승인된 판매자 계정인지 확인해 주세요.')}
             </p>
           )}
           <button
             disabled={mutation.isPending}
             className="w-full rounded-xl bg-emerald-700 py-3.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {mutation.isPending ? '로그인 중...' : '판매자 로그인'}
+            {mutation.isPending ? '로그인하는 중' : '판매자 로그인'}
           </button>
         </form>
         <div className="mt-6 flex flex-wrap justify-center gap-x-4 gap-y-2 text-xs text-slate-500">
@@ -2608,13 +2661,12 @@ function SellerReapplyPage() {
     <div className="min-h-screen bg-emerald-50 px-5 py-10 sm:py-16">
       <div className="mx-auto max-w-2xl rounded-3xl bg-white p-7 shadow-xl shadow-emerald-900/5 sm:p-10">
         <Link to="/" className="text-xl font-black text-emerald-700">parut<span className="text-orange-500">.</span></Link>
-        <p className="mt-10 text-sm font-bold text-emerald-700">SELLER RE-APPLICATION</p>
-        <h1 className="mt-2 text-3xl font-black">판매자 재신청</h1>
-        <p className="mt-2 text-sm text-slate-500">기존 신청 정보를 수정해 다시 심사를 요청합니다.</p>
-        {profileQuery.isPending ? <div className="mt-8 h-64 animate-pulse rounded-xl bg-slate-100" /> : profileQuery.isError || !profileQuery.data ? <p className="mt-8 text-sm text-red-600">판매자 정보를 불러오지 못했습니다.</p> : <form className="mt-8 grid gap-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); mutation.mutate({ sellerId: profileQuery.data.id, input: form }, { onSuccess: () => navigate('/seller') }) }}>
+        <h1 className="mt-10 text-3xl font-black">판매자 재신청</h1>
+        <p className="mt-2 text-sm text-slate-500">반려된 신청 정보를 고쳐서 다시 심사를 받아요.</p>
+        {profileQuery.isPending ? <div className="mt-8 h-64 animate-pulse rounded-xl bg-slate-100" /> : profileQuery.isError || !profileQuery.data ? <p className="mt-8 text-sm text-red-600">판매자 정보를 불러오지 못했어요.</p> : <form className="mt-8 grid gap-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); mutation.mutate({ sellerId: profileQuery.data.id, input: form }, { onSuccess: () => navigate('/seller') }) }}>
           {fields.map(([field, label, placeholder, type]) => <label key={field} className={field === 'bizAddress' ? 'sm:col-span-2' : ''}><span className="mb-1.5 block text-xs font-bold text-slate-600">{label}</span><input required={field !== 'slackId'} value={form[field] ?? ''} onChange={(event) => setForm((current) => ({ ...current, [field]: event.target.value }))} className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-emerald-500" placeholder={placeholder} type={type} /></label>)}
-          {mutation.isError && <p className="sm:col-span-2 text-xs text-red-600">재신청에 실패했습니다. 입력값과 로그인 상태를 확인해주세요.</p>}
-          <button disabled={mutation.isPending} className="sm:col-span-2 rounded-xl bg-emerald-700 py-3.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{mutation.isPending ? '재신청 중...' : '재신청하기'}</button>
+          {mutation.isError && <p className="sm:col-span-2 text-xs text-red-600">{errorMessage(mutation.error, '재신청하지 못했어요. 입력한 내용을 확인해 주세요.')}</p>}
+          <button disabled={mutation.isPending} className="sm:col-span-2 rounded-xl bg-emerald-700 py-3.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{mutation.isPending ? '신청하는 중' : '재신청하기'}</button>
         </form>}
       </div>
     </div>
@@ -2637,15 +2689,15 @@ function SellerApplyPage() {
     string,
     'text' | 'password' | 'email',
   ]> = [
-    ['loginId', '판매자 로그인 아이디', '판매자 로그인에 사용할 아이디', 'text'],
-    ['password', '비밀번호', '비밀번호', 'password'],
-    ['companyName', '업체명', '업체명', 'text'],
-    ['bizRegNo', '사업자등록번호', '사업자등록번호', 'text'],
-    ['repName', '대표자명', '대표자명', 'text'],
-    ['bizAddress', '사업장 주소', '사업장 주소', 'text'],
-    ['managerName', '담당자명', '담당자명', 'text'],
-    ['managerPhone', '담당자 전화번호', '담당자 전화번호', 'text'],
-    ['managerEmail', '담당자 이메일', '담당자 이메일', 'email'],
+    ['loginId', '판매자 로그인 아이디', '', 'text'],
+    ['password', '비밀번호', '', 'password'],
+    ['companyName', '업체명', '', 'text'],
+    ['bizRegNo', '사업자등록번호', '000-00-00000', 'text'],
+    ['repName', '대표자명', '', 'text'],
+    ['bizAddress', '사업장 주소', '', 'text'],
+    ['managerName', '담당자명', '', 'text'],
+    ['managerPhone', '담당자 전화번호', '010-1234-5678', 'text'],
+    ['managerEmail', '담당자 이메일', 'name@example.com', 'email'],
     ['slackId', 'Slack ID', '선택 입력', 'text'],
   ]
 
@@ -2655,10 +2707,9 @@ function SellerApplyPage() {
         <Link to="/" className="text-xl font-black text-emerald-700">
           parut<span className="text-orange-500">.</span>
         </Link>
-        <p className="mt-10 text-sm font-bold text-emerald-700">SELLER APPLICATION</p>
-        <h1 className="mt-2 text-3xl font-black">판매자 신청</h1>
+        <h1 className="mt-10 text-3xl font-black">판매자 신청</h1>
         <p className="mt-2 text-sm text-slate-500">
-          신청 후 관리자 승인까지 완료되면 판매자 센터를 이용할 수 있습니다.
+          관리자가 승인하면 판매자 센터에서 상품과 타임딜을 등록할 수 있어요.
         </p>
         <form
           className="mt-8 grid gap-4 sm:grid-cols-2"
@@ -2682,14 +2733,14 @@ function SellerApplyPage() {
           ))}
           {mutation.isError && (
             <p className="sm:col-span-2 text-xs text-red-600">
-              판매자 신청에 실패했습니다. 이미 사용 중인 아이디인지 입력값을 확인해주세요.
+              {errorMessage(mutation.error, '신청하지 못했어요. 이미 쓰는 아이디인지 확인해 주세요.')}
             </p>
           )}
           <button
             disabled={mutation.isPending}
             className="sm:col-span-2 rounded-xl bg-emerald-700 py-3.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {mutation.isPending ? '신청 중...' : '판매자 신청하기'}
+            {mutation.isPending ? '신청하는 중' : '판매자 신청하기'}
           </button>
         </form>
         <div className="mt-6 text-center text-xs text-slate-500">
@@ -2712,14 +2763,13 @@ function SellerAccessPage({ section = 'dashboard' }: { section?: string }) {
 
   if (role === 'SELLER') return <DashboardPage role="seller" section={section} />
 
-  if (!hasToken) {
+  if (!hasToken || (role !== 'CUSTOMER' && role !== 'ADMIN' && role !== 'PENDING_SELLER')) {
     return (
       <PublicLayout>
         <main className="mx-auto max-w-xl px-5 py-20 text-center sm:px-8">
-          <p className="text-sm font-bold text-emerald-700">SELLER CENTER</p>
-          <h1 className="mt-3 text-3xl font-black">판매자 로그인이 필요합니다</h1>
+          <h1 className="text-3xl font-black">판매자 로그인이 필요해요</h1>
           <p className="mt-3 text-sm text-slate-500">
-            판매자 센터를 이용하려면 승인된 판매자 계정으로 로그인해주세요.
+            판매자 센터는 관리자 승인을 받은 판매자 계정으로 들어올 수 있어요.
           </p>
           <div className="mt-8 flex justify-center gap-3">
             <Link to="/seller/login" className="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white">
@@ -2738,10 +2788,9 @@ function SellerAccessPage({ section = 'dashboard' }: { section?: string }) {
     return (
       <PublicLayout>
         <main className="mx-auto max-w-xl px-5 py-20 text-center sm:px-8">
-          <p className="text-sm font-bold text-emerald-700">SELLER CENTER</p>
-          <h1 className="mt-3 text-3xl font-black">판매자 신청 후 이용할 수 있습니다</h1>
+          <h1 className="text-3xl font-black">판매자 신청 후 쓸 수 있어요</h1>
           <p className="mt-3 text-sm text-slate-500">
-            현재 일반 고객으로 로그인되어 있습니다. 판매자 신청과 관리자 승인이 완료되면 판매자 센터를 이용할 수 있습니다.
+            지금은 구매자 계정으로 로그인돼 있어요. 판매자로 신청하고 관리자가 승인하면 판매자 센터를 쓸 수 있어요.
           </p>
           <Link to="/seller/apply" className="mt-8 inline-block rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white">
             판매자 신청하기
@@ -2755,8 +2804,8 @@ function SellerAccessPage({ section = 'dashboard' }: { section?: string }) {
     return (
       <PublicLayout>
         <main className="mx-auto max-w-xl px-5 py-20 text-center sm:px-8">
-          <h1 className="text-3xl font-black">관리자 계정으로 로그인되어 있습니다</h1>
-          <p className="mt-3 text-sm text-slate-500">판매자 기능은 승인된 판매자 계정으로 이용해주세요.</p>
+          <h1 className="text-3xl font-black">관리자 계정으로 로그인돼 있어요</h1>
+          <p className="mt-3 text-sm text-slate-500">판매자 기능은 판매자 계정으로 들어와서 써 주세요.</p>
           <Link to="/admin" className="mt-8 inline-block rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white">
             관리자 콘솔로 이동
           </Link>
@@ -2770,7 +2819,7 @@ function SellerAccessPage({ section = 'dashboard' }: { section?: string }) {
       <PublicLayout>
         <main className="mx-auto max-w-xl px-5 py-20 text-center sm:px-8">
           <span className="mx-auto block h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-emerald-600" />
-          <p className="mt-4 text-sm text-slate-500">판매자 신청 상태를 확인하는 중입니다.</p>
+          <p className="mt-4 text-sm text-slate-500">판매자 신청 상태를 확인하는 중이에요.</p>
         </main>
       </PublicLayout>
     )
@@ -2784,12 +2833,12 @@ function SellerAccessPage({ section = 'dashboard' }: { section?: string }) {
           {status === 'REJECTED' ? '신청 반려' : '승인 대기'}
         </StatusBadge>
         <h1 className="mt-4 text-3xl font-black">
-          {status === 'REJECTED' ? '판매자 신청이 반려되었습니다' : '판매자 승인 대기 중입니다'}
+          {status === 'REJECTED' ? '판매자 신청이 반려됐어요' : '관리자 승인을 기다리는 중이에요'}
         </h1>
         <p className="mt-3 text-sm text-slate-500">
           {status === 'REJECTED'
-            ? statusQuery.data?.rejectReason || '반려 사유를 확인한 뒤 다시 신청해주세요.'
-            : '관리자 승인 후 판매자 로그인으로 다시 접속해주세요.'}
+            ? statusQuery.data?.rejectReason || '반려 사유를 확인하고 다시 신청해 주세요.'
+            : '승인되면 판매자 로그인으로 다시 들어와 주세요.'}
         </p>
         <div className="mt-8 flex justify-center gap-3">
           {status === 'REJECTED' && (
@@ -2812,6 +2861,18 @@ const sellerProductCategories: Array<[ProductCategory, string]> = [
   ['GRAIN', '곡물'],
   ['ETC', '기타'],
 ]
+
+function timeDealStatusLabel(status: string) {
+  return ({ SCHEDULED: '오픈 전', ACTIVE: '진행 중', ENDED: '종료', STOPPED: '중지' } as Record<string, string>)[status] ?? status
+}
+
+function categoryLabel(category: string) {
+  return ({ VEGETABLE: '채소', FRUIT: '과일', GRAIN: '곡물', ETC: '기타' } as Record<string, string>)[category] ?? category
+}
+
+function stockStatusLabel(status: string) {
+  return ({ AVAILABLE: '판매 가능', SOLD_OUT: '품절', OUT_OF_STOCK: '품절', LOW_STOCK: '얼마 안 남음' } as Record<string, string>)[status] ?? status
+}
 
 function productStatusLabel(status: ProductStatus) {
   return status === 'ON_SALE'
@@ -2850,8 +2911,8 @@ function SellerActionOverlay() {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-5 backdrop-blur-[2px]" role="status" aria-live="polite" aria-label="작업 진행 중">
       <div className="flex min-w-[220px] flex-col items-center rounded-2xl bg-white px-8 py-7 text-center shadow-2xl">
         <span className="h-9 w-9 animate-spin rounded-full border-4 border-orange-100 border-t-orange-500" aria-hidden="true" />
-        <p className="mt-4 text-sm font-bold text-slate-900">요청을 처리하고 있습니다</p>
-        <p className="mt-1 text-xs text-slate-500">완료될 때까지 잠시만 기다려주세요.</p>
+        <p className="mt-4 text-sm font-bold text-slate-900">처리하는 중이에요</p>
+        <p className="mt-1 text-xs text-slate-500">잠시만 기다려 주세요.</p>
       </div>
     </div>
   )
@@ -2878,8 +2939,17 @@ function sellerLocalDateTime(date = new Date()) {
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }
 
-const defaultSellerStartAt = sellerLocalDateTime()
-const defaultSellerEndAt = sellerLocalDateTime(new Date(Date.now() + 86_400_000))
+function defaultSellerStartAt() {
+  return sellerLocalDateTime(new Date(Date.now() + 3_600_000))
+}
+
+function defaultSellerEndAt() {
+  return sellerLocalDateTime(new Date(Date.now() + 86_400_000))
+}
+
+function sellerLocalDate() {
+  return sellerLocalDateTime().slice(0, 10)
+}
 
 function SellerProductEditForm({ productId, onClose }: { productId: string; onClose: () => void }) {
   const detailQuery = useSellerProduct(productId)
@@ -2913,8 +2983,8 @@ function SellerProductEditForm({ productId, onClose }: { productId: string; onCl
   }, [detailQuery.data])
 
   const update = (field: string, value: string) => setForm((current) => ({ ...current, [field]: value }))
-  if (detailQuery.isPending) return <div className="animate-pulse p-5 text-sm text-slate-500">상품 정보를 불러오는 중입니다.</div>
-  if (detailQuery.isError || !detailQuery.data) return <div className="p-5 text-sm text-red-600">상품 정보를 불러오지 못했습니다.</div>
+  if (detailQuery.isPending) return <div className="animate-pulse p-5 text-sm text-slate-500">상품 정보를 불러오는 중이에요.</div>
+  if (detailQuery.isError || !detailQuery.data) return <div className="p-5 text-sm text-red-600">상품 정보를 불러오지 못했어요.</div>
 
   return (
     <form
@@ -2951,8 +3021,8 @@ function SellerProductEditForm({ productId, onClose }: { productId: string; onCl
       <SellerFormField label="판매 단위"><select value={form.saleUnit} onChange={(event) => update('saleUnit', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"><option value="G">g</option><option value="KG">kg</option><option value="EA">개</option><option value="BOX">박스</option></select></SellerFormField>
       <SellerFormField label="판매 단위 수량"><input required type="number" min="0.01" step="0.01" value={form.unitQuantity} onChange={(event) => update('unitQuantity', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
       <SellerFormField label="상품 설명" className="sm:col-span-2"><textarea value={form.description} onChange={(event) => update('description', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
-      {mutations.update.isError && <p className="sm:col-span-2 text-xs text-red-600">상품 수정에 실패했습니다.</p>}
-      <button disabled={mutations.update.isPending} className="sm:col-span-2 rounded-lg bg-emerald-700 py-2.5 text-sm font-bold text-white disabled:opacity-50">{mutations.update.isPending ? '저장 중...' : '수정 내용 저장'}</button>
+      {mutations.update.isError && <p className="sm:col-span-2 text-xs text-red-600">{errorMessage(mutations.update.error, '상품을 고치지 못했어요.')}</p>}
+      <button disabled={mutations.update.isPending} className="sm:col-span-2 rounded-lg bg-emerald-700 py-2.5 text-sm font-bold text-white disabled:opacity-50">{mutations.update.isPending ? '저장하는 중' : '수정 내용 저장'}</button>
     </form>
   )
 }
@@ -2979,7 +3049,7 @@ function SellerProductManagement() {
     price: '',
     appearanceType: 'NORMAL' as AppearanceType,
     origin: '',
-    harvestDate: new Date().toISOString().slice(0, 10),
+    harvestDate: sellerLocalDate(),
     saleUnit: 'EA' as SaleUnit,
     unitQuantity: '1',
     totalQuantity: '0',
@@ -2988,8 +3058,8 @@ function SellerProductManagement() {
   const [convertForm, setConvertForm] = useState({
     quantity: '',
     discountRate: '20',
-    startAt: defaultSellerStartAt,
-    endAt: defaultSellerEndAt,
+    startAt: defaultSellerStartAt(),
+    endAt: defaultSellerEndAt(),
     maxPurchaseQuantity: '1',
     lowStockThreshold: '5',
   })
@@ -3010,7 +3080,7 @@ function SellerProductManagement() {
       unitQuantity: Number(form.unitQuantity),
       totalQuantity: Number(form.totalQuantity),
       lowStockThreshold: Number(form.lowStockThreshold),
-    }, { onSuccess: () => { setShowCreate(false); setSuccessMessage('상품 등록이 완료되었습니다. 아래 목록에서 등록된 상품을 확인할 수 있습니다.') } })
+    }, { onSuccess: () => { setShowCreate(false); setSuccessMessage('상품을 등록했어요. 이미지를 올리면 판매를 시작할 수 있어요.') } })
   }
 
   return (
@@ -3020,7 +3090,7 @@ function SellerProductManagement() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="font-bold text-slate-950">일반 상품 관리</h2>
-          <p className="mt-1 text-sm text-slate-500">상품 정보와 판매 상태를 관리하고 타임딜로 전환할 수 있습니다.</p>
+          <p className="mt-1 text-sm text-slate-500">판매를 시작하려면 이미지와 재고 1개 이상이 있어야 해요.</p>
         </div>
         <button
           type="button"
@@ -3065,18 +3135,18 @@ function SellerProductManagement() {
           <SellerFormField label="판매 단위 수량" hint="판매 단위 1개에 포함되는 수량">
             <input required type="number" min="0.01" step="0.01" value={form.unitQuantity} onChange={(event) => updateForm('unitQuantity', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="예: 500" />
           </SellerFormField>
-          <SellerFormField label="초기 총 재고" hint="등록 시 준비할 전체 재고 수량. 0이면 판매 시작할 수 없습니다.">
+          <SellerFormField label="초기 총 재고" hint="등록 시 준비할 전체 재고 수량. 0이면 판매 시작할 수 없어요.">
             <input required type="number" min="0" value={form.totalQuantity} onChange={(event) => updateForm('totalQuantity', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="예: 100" />
           </SellerFormField>
-          <SellerFormField label="재고 부족 기준" hint="남은 수량이 이 값 이하이면 마감 임박으로 표시합니다.">
+          <SellerFormField label="재고 부족 기준" hint="남은 수량이 이 값 이하이면 마감 임박으로 표시해요.">
             <input required type="number" min="0" value={form.lowStockThreshold} onChange={(event) => updateForm('lowStockThreshold', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="예: 10" />
           </SellerFormField>
           <SellerFormField label="상품 설명" hint="상품의 특징과 고객에게 전달할 안내 사항" className="sm:col-span-2">
-            <textarea value={form.description} onChange={(event) => updateForm('description', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="상품 설명을 입력해주세요." />
+            <textarea value={form.description} onChange={(event) => updateForm('description', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="맛, 보관법, 배송 안내 등" />
           </SellerFormField>
-          <p className="sm:col-span-2 rounded-lg bg-white/70 px-3 py-2 text-xs text-slate-600">판매 시작 전 상품 이미지 등록이 필요합니다. 상품을 먼저 등록한 뒤 상품 목록의 이미지 등록 버튼으로 JPEG·PNG·WEBP 이미지를 업로드해주세요.</p>
-          {mutations.create.isError && <p className="sm:col-span-2 text-xs text-red-600">상품 등록에 실패했습니다. 입력값과 판매자 권한을 확인해주세요.</p>}
-          <button disabled={mutations.create.isPending} className="sm:col-span-2 rounded-lg bg-emerald-700 py-2.5 text-sm font-bold text-white disabled:opacity-50">{mutations.create.isPending ? '등록 중...' : '상품 등록하기'}</button>
+          <p className="sm:col-span-2 rounded-lg bg-white/70 px-3 py-2 text-xs text-slate-600">이미지는 등록한 뒤 목록에서 올려요. JPEG, PNG, WEBP 파일을 쓸 수 있어요.</p>
+          {mutations.create.isError && <p className="sm:col-span-2 text-xs text-red-600">{errorMessage(mutations.create.error, '상품을 등록하지 못했어요. 입력한 내용을 확인해 주세요.')}</p>}
+          <button disabled={mutations.create.isPending} className="sm:col-span-2 rounded-lg bg-emerald-700 py-2.5 text-sm font-bold text-white disabled:opacity-50">{mutations.create.isPending ? '등록하는 중' : '상품 등록하기'}</button>
         </form>
       )}
 
@@ -3091,8 +3161,8 @@ function SellerProductManagement() {
       </div>
 
       {productsQuery.isPending && <div className="h-48 animate-pulse rounded-2xl bg-slate-200" />}
-      {productsQuery.isError && <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">상품 목록을 불러오지 못했습니다.</div>}
-      {!productsQuery.isPending && !productsQuery.isError && products.length === 0 && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">등록된 상품이 없습니다.</div>}
+      {productsQuery.isError && <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">상품 목록을 불러오지 못했어요.</div>}
+      {!productsQuery.isPending && !productsQuery.isError && products.length === 0 && <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">{submittedKeyword || status ? '조건에 맞는 상품이 없어요.' : '아직 등록한 상품이 없어요. 오른쪽 위 상품 등록으로 시작해 보세요.'}</div>}
       {products.length > 0 && (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
           <table className="w-full min-w-[760px] text-left text-sm">
@@ -3101,13 +3171,13 @@ function SellerProductManagement() {
               {products.map((product) => (
                 <Fragment key={product.productId}>
                   <tr>
-                    <td className="px-5 py-4 font-semibold text-slate-900"><div className="flex items-center gap-3"><div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-emerald-50">{product.imageUrl ? <img src={product.imageUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xl" aria-label="이미지 없음">🍎</div>}</div><div className="min-w-0"><p className="truncate">{product.name}</p><div className="mt-1 font-mono text-[10px] font-normal text-slate-400">{product.productId}</div></div></div></td>
-                    <td className="px-5 py-4 text-slate-500">{product.category}</td>
+                    <td className="px-5 py-4 font-semibold text-slate-900"><div className="flex items-center gap-3"><div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-emerald-50">{product.imageUrl ? <img src={product.imageUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-emerald-300" aria-label="이미지 없음"><Icon name="leaf" /></div>}</div><div className="min-w-0"><p className="truncate">{product.name}</p><div className="mt-1 font-mono text-[10px] font-normal text-slate-400">{product.productId}</div></div></div></td>
+                    <td className="px-5 py-4 text-slate-500">{categoryLabel(product.category)}</td>
                     <td className="px-5 py-4">{money(product.price)}</td>
                     <td className="px-5 py-4"><StatusBadge tone={product.status === 'ON_SALE' ? 'green' : product.status === 'SOLD_OUT' ? 'red' : 'orange'}>{productStatusLabel(product.status)}</StatusBadge></td>
                     <td className="px-5 py-4"><div className="flex flex-wrap gap-2">
-                      <label className="cursor-pointer rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100">
-                        {mutations.uploadImage.isPending ? '업로드 중...' : '이미지 등록'}
+                      <label className="cursor-pointer whitespace-nowrap rounded-lg bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100 focus-within:ring-2 focus-within:ring-blue-400">
+                        {mutations.uploadImage.isPending && mutations.uploadImage.variables?.productId === product.productId ? '올리는 중' : '이미지 등록'}
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
@@ -3125,13 +3195,13 @@ function SellerProductManagement() {
                       ) : product.status === 'DRAFT' || product.status === 'SUSPENDED' ? (
                         <button type="button" onClick={() => mutations.updateStatus.mutate({ productId: product.productId, status: 'ON_SALE' })} className="rounded-lg bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-700">판매 시작</button>
                       ) : (
-                        <span title="품절 상품은 재고를 보충한 뒤 판매 재개 API가 필요합니다." className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400">판매 시작 불가</span>
+                        <span title="품절 상품은 재고를 채우면 다시 판매할 수 있어요." className="whitespace-nowrap rounded-lg bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-400">재고 채우면 판매 가능</span>
                       )}
                       <button type="button" onClick={() => setConvertProductId(convertProductId === product.productId ? null : product.productId)} className="rounded-lg bg-orange-100 px-3 py-2 text-xs font-bold text-orange-700">타임딜 전환</button>
-                      <button type="button" onClick={() => setActionProductId(actionProductId === product.productId ? null : product.productId)} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">관리 ▾</button>
+                      <button type="button" onClick={() => setActionProductId(actionProductId === product.productId ? null : product.productId)} aria-expanded={actionProductId === product.productId} className="whitespace-nowrap rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">더 보기</button>
                     </div></td>
                   </tr>
-                  {actionProductId === product.productId && <tr><td colSpan={5} className="bg-slate-50 px-5 py-3"><div className="flex flex-wrap items-center gap-2"><span className="mr-2 text-xs font-semibold text-slate-500">상품 관리</span><button type="button" onClick={() => { setEditProductId(editProductId === product.productId ? null : product.productId); setActionProductId(null) }} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">상품 수정</button><button type="button" onClick={() => { if (window.confirm('이 상품을 삭제하시겠습니까?')) mutations.remove.mutate(product.productId); setActionProductId(null) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">상품 삭제</button><button type="button" onClick={() => setActionProductId(null)} className="ml-auto rounded-lg px-3 py-2 text-xs font-semibold text-slate-500">닫기</button></div></td></tr>}
+                  {actionProductId === product.productId && <tr><td colSpan={5} className="bg-slate-50 px-5 py-3"><div className="flex flex-wrap items-center gap-2"><span className="mr-2 text-xs font-semibold text-slate-500">상품 관리</span><button type="button" onClick={() => { setEditProductId(editProductId === product.productId ? null : product.productId); setActionProductId(null) }} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">상품 수정</button><button type="button" onClick={() => { if (window.confirm('이 상품을 삭제할까요?')) mutations.remove.mutate(product.productId); setActionProductId(null) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">상품 삭제</button><button type="button" onClick={() => setActionProductId(null)} className="ml-auto rounded-lg px-3 py-2 text-xs font-semibold text-slate-500">닫기</button></div></td></tr>}
                   {editProductId === product.productId && <tr><td colSpan={5}><SellerProductEditForm productId={product.productId} onClose={() => setEditProductId(null)} /></td></tr>}
                   {convertProductId === product.productId && (
                     <tr><td colSpan={5} className="bg-orange-50 px-5 py-4">
@@ -3154,7 +3224,7 @@ function SellerProductManagement() {
                         <SellerFormField label="재고 부족 기준" hint="남은 수량이 이 값 이하이면 마감 임박 표시">
                           <input required type="number" min="0" value={convertForm.lowStockThreshold} onChange={(event) => setConvertForm({ ...convertForm, lowStockThreshold: event.target.value })} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="예: 5" />
                         </SellerFormField>
-                        <button disabled={mutations.convert.isPending} className="rounded-lg bg-orange-500 px-3 py-2 text-sm font-bold text-white sm:col-span-3">{mutations.convert.isPending ? '전환 중...' : '타임딜 생성하기'}</button>
+                        <button disabled={mutations.convert.isPending} className="rounded-lg bg-orange-500 px-3 py-2 text-sm font-bold text-white sm:col-span-3">{mutations.convert.isPending ? '바꾸는 중' : '타임딜로 바꾸기'}</button>
                       </form>
                     </td></tr>
                   )}
@@ -3164,8 +3234,8 @@ function SellerProductManagement() {
           </table>
         </div>
       )}
-      {mutations.uploadImage.isError && <p className="text-xs text-red-600">이미지 등록에 실패했습니다. JPEG·PNG·WEBP 형식의 10MB 이하 파일인지 확인해주세요.</p>}
-      {mutations.updateStatus.isError && <p className="text-xs text-orange-700">판매 시작 조건을 확인해주세요. 상품 이미지가 등록되어 있고, 판매 가능한 재고가 1개 이상이며, 상품 상태가 판매 준비 또는 판매 중지여야 합니다.</p>}
+      {mutations.uploadImage.isError && <p className="text-xs text-red-600">이미지를 올리지 못했어요. 10MB 이하 JPEG, PNG, WEBP 파일인지 확인해 주세요.</p>}
+      {mutations.updateStatus.isError && <p role="alert" className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-xs text-orange-800">판매를 시작하지 못했어요. 이미지를 올렸는지, 재고가 1개 이상인지 확인해 주세요.</p>}
     </section>
   )
 }
@@ -3180,12 +3250,12 @@ function SellerStockManagement() {
   return (
     <section className="mt-8">
       {sellerMutationPending(mutations) && <SellerActionOverlay />}
-      <div><h2 className="font-bold text-slate-950">일반 상품 재고 관리</h2><p className="mt-1 text-sm text-slate-500">일반 상품의 총 재고를 수정합니다. 타임딜 재고는 타임딜별 재고 관리에서 별도로 조정합니다.</p></div>
+      <div><h2 className="font-bold text-slate-950">일반 상품 재고 관리</h2><p className="mt-1 text-sm text-slate-500">일반 상품의 총 재고를 수정해요. 타임딜 재고는 타임딜별 재고 관리에서 별도로 조정해요.</p></div>
       {stockMessage && <div role="status" className={`rounded-xl border px-4 py-3 text-sm font-semibold ${stockMessage.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{stockMessage.text}</div>}
       {stocksQuery.isPending && <div className="mt-4 h-48 animate-pulse rounded-2xl bg-slate-200" />}
-      {stocksQuery.isError && <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">재고 목록을 불러오지 못했습니다.</div>}
-      {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">관리할 재고가 없습니다.</div>}
-      {stocks.length > 0 && <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품 ID</th><th className="px-5 py-3">총 재고</th><th className="px-5 py-3">판매 가능</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{stocks.map((stock) => <tr key={stock.stockId}><td className="px-5 py-4 font-mono text-xs">{stock.productId}</td><td className="px-5 py-4">{stock.totalQuantity}개</td><td className="px-5 py-4">{stock.availableQuantity}개</td><td className="px-5 py-4"><StatusBadge tone={stock.status === 'AVAILABLE' ? 'green' : 'orange'}>{stock.status}</StatusBadge></td><td className="px-5 py-4">{editingId === stock.productId ? <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setStockMessage(null); mutations.updateStock.mutate({ productId: stock.productId, totalQuantity: Number(quantity) }, { onSuccess: () => { setEditingId(null); setStockMessage({ type: 'success', text: '일반 상품 재고가 수정되었습니다.' }) }, onError: (error) => setStockMessage({ type: 'error', text: sellerActionErrorMessage(error, '일반 상품 재고 수정에 실패했습니다. 판매 가능 수량과 상품 상태를 확인해주세요.') }) }) }}><input required type="number" min="0" value={quantity} onChange={(event) => setQuantity(event.target.value)} className="w-24 rounded-lg border border-slate-200 px-2 py-1.5 text-sm" /><button className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white">저장</button></form> : <button type="button" onClick={() => { setEditingId(stock.productId); setQuantity(String(stock.totalQuantity)); setStockMessage(null) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">수량 수정</button>}</td></tr>)}</tbody></table></div>}
+      {stocksQuery.isError && <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">재고 목록을 불러오지 못했어요.</div>}
+      {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">관리할 재고가 없어요.</div>}
+      {stocks.length > 0 && <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품 ID</th><th className="px-5 py-3">총 재고</th><th className="px-5 py-3">판매 가능</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{stocks.map((stock) => <tr key={stock.stockId}><td className="px-5 py-4 font-mono text-xs">{stock.productId}</td><td className="px-5 py-4">{stock.totalQuantity}개</td><td className="px-5 py-4">{stock.availableQuantity}개</td><td className="px-5 py-4"><StatusBadge tone={stock.status === 'AVAILABLE' ? 'green' : 'orange'}>{stockStatusLabel(stock.status)}</StatusBadge></td><td className="px-5 py-4">{editingId === stock.productId ? <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setStockMessage(null); mutations.updateStock.mutate({ productId: stock.productId, totalQuantity: Number(quantity) }, { onSuccess: () => { setEditingId(null); setStockMessage({ type: 'success', text: '일반 상품 재고가 수정했어요.' }) }, onError: (error) => setStockMessage({ type: 'error', text: sellerActionErrorMessage(error, '일반 상품 재고 수정에 실패했어요. 판매 가능 수량과 상품 상태를 확인해 주세요.') }) }) }}><input required type="number" min="0" value={quantity} onChange={(event) => setQuantity(event.target.value)} className="w-24 rounded-lg border border-slate-200 px-2 py-1.5 text-sm" /><button className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white">저장</button></form> : <button type="button" onClick={() => { setEditingId(stock.productId); setQuantity(String(stock.totalQuantity)); setStockMessage(null) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">수량 수정</button>}</td></tr>)}</tbody></table></div>}
     </section>
   )
 }
@@ -3225,11 +3295,12 @@ function SellerTimeDealFullEditForm({
     >
       <div className="flex items-center justify-between sm:col-span-2">
         <div>
-          <h3 className="font-bold text-slate-950">타임딜 전체 정보 수정</h3>
-          <p className="mt-1 text-xs text-slate-500">판매자가 수정할 수 있는 타임딜 정보를 모두 관리합니다.</p>
+          <h3 className="font-bold text-slate-950">타임딜 수정</h3>
+          <p className="mt-1 text-xs text-slate-500">오픈 전에만 고칠 수 있어요.</p>
         </div>
         <button type="button" onClick={onClose} className="rounded-lg bg-white px-3 py-2 text-xs font-bold text-slate-600">취소</button>
       </div>
+      <SellerFormField label="타임딜 상품명" className="sm:col-span-2"><input required value={values.name} onChange={(event) => update('name', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
       <SellerFormField label="상품 등급"><select value={values.productGrade} onChange={(event) => update('productGrade', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"><option value="NORMAL">일반</option><option value="UGLY">못난이</option></select></SellerFormField>
       <SellerFormField label="원산지"><input required value={values.origin} onChange={(event) => update('origin', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
       <SellerFormField label="수확일"><input required type="date" value={values.harvestedDate} onChange={(event) => update('harvestedDate', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
@@ -3239,8 +3310,8 @@ function SellerTimeDealFullEditForm({
       <SellerFormField label="판매 시작"><input required type="datetime-local" value={values.startAt} onChange={(event) => update('startAt', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
       <SellerFormField label="판매 종료"><input required type="datetime-local" value={values.endAt} onChange={(event) => update('endAt', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
       <SellerFormField label="설명" className="sm:col-span-2"><textarea required value={values.description} onChange={(event) => update('description', event.target.value)} className="min-h-24 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField>
-      {isError && <p className="text-xs text-red-600 sm:col-span-2">타임딜 수정에 실패했습니다. 입력값과 판매 기간을 확인해주세요.</p>}
-      <button disabled={isPending} className="rounded-lg bg-emerald-700 py-2.5 text-sm font-bold text-white disabled:opacity-50 sm:col-span-2">{isPending ? '저장 중...' : '전체 수정 내용 저장'}</button>
+      {isError && <p className="text-xs text-red-600 sm:col-span-2">타임딜을 고치지 못했어요. 입력한 내용과 판매 기간을 확인해 주세요.</p>}
+      <button disabled={isPending} className="rounded-lg bg-emerald-700 py-2.5 text-sm font-bold text-white disabled:opacity-50 sm:col-span-2">{isPending ? '저장하는 중' : '수정 내용 저장'}</button>
     </form>
   )
 }
@@ -3251,11 +3322,9 @@ function SellerTimeDealManagement() {
   const [showCreate, setShowCreate] = useState(false)
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [editName, setEditName] = useState('')
-  const [editDiscountRate, setEditDiscountRate] = useState('')
   const [editForm, setEditForm] = useState({ name: '', description: '', productGrade: 'NORMAL', origin: '', harvestedDate: '', originalPrice: '', discountRate: '', startAt: '', endAt: '', maxPurchaseQuantity: '' })
   const [successMessage, setSuccessMessage] = useState('')
-  const [form, setForm] = useState({ name: '', description: '', productGrade: 'NORMAL' as 'NORMAL' | 'UGLY', origin: '', harvestedDate: new Date().toISOString().slice(0, 10), originalPrice: '', discountRate: '20', startAt: defaultSellerStartAt, endAt: defaultSellerEndAt, maxPurchaseQuantity: '1', initialQuantity: '', lowStockThreshold: '5' })
+  const [form, setForm] = useState({ name: '', description: '', productGrade: 'NORMAL' as 'NORMAL' | 'UGLY', origin: '', harvestedDate: sellerLocalDate(), originalPrice: '', discountRate: '20', startAt: defaultSellerStartAt(), endAt: defaultSellerEndAt(), maxPurchaseQuantity: '1', initialQuantity: '', lowStockThreshold: '5' })
   const update = (field: string, value: string) => setForm((current) => ({ ...current, [field]: value }))
   const timeDeals = timeDealsQuery.data?.content ?? []
   const editingDeal = timeDeals.find((deal) => deal.timeDealId === editingId)
@@ -3269,8 +3338,8 @@ function SellerTimeDealManagement() {
       harvestedDate: editingDeal.harvestedDate,
       originalPrice: String(editingDeal.originalPrice),
       discountRate: String(editingDeal.discountRate),
-      startAt: new Date(editingDeal.startAt).toISOString().slice(0, 16),
-      endAt: new Date(editingDeal.endAt).toISOString().slice(0, 16),
+      startAt: sellerLocalDateTime(new Date(editingDeal.startAt)),
+      endAt: sellerLocalDateTime(new Date(editingDeal.endAt)),
       maxPurchaseQuantity: String(editingDeal.maxPurchaseQuantity),
     })
   }, [editingDeal])
@@ -3279,18 +3348,18 @@ function SellerTimeDealManagement() {
     <section className="mt-8 space-y-5">
       {sellerMutationPending(mutations) && <SellerActionOverlay />}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><p className="text-sm font-bold text-orange-600">TIME DEAL MANAGEMENT</p><h2 className="mt-2 font-bold text-slate-950">타임딜 관리</h2><p className="mt-1 text-sm text-slate-500">타임딜을 등록하고 판매 상태와 운영 작업을 관리합니다.</p></div>
+        <div><h2 className="font-bold text-slate-950">타임딜 관리</h2><p className="mt-1 text-sm text-slate-500">오픈 전 타임딜만 수정, 삭제할 수 있어요. 진행 중이면 중지만 돼요.</p></div>
         <button type="button" onClick={() => setShowCreate((current) => !current)} className="rounded-xl bg-orange-500 px-4 py-3 text-sm font-bold text-white hover:bg-orange-600">{showCreate ? '등록 폼 닫기' : '타임딜 등록'}</button>
       </div>
       {successMessage && <div role="status" className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-semibold text-orange-800">{successMessage}</div>}
       {timeDealsQuery.isPending && <div className="h-40 animate-pulse rounded-2xl bg-slate-200" />}
-      {timeDealsQuery.isError && <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">내 타임딜 목록을 불러오지 못했습니다.</div>}
-      {!timeDealsQuery.isPending && !timeDealsQuery.isError && timeDeals.length === 0 && <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">등록된 타임딜이 없습니다.</div>}
-      {timeDeals.length > 0 && <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[980px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품명</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">가격</th><th className="px-5 py-3">재고</th><th className="px-5 py-3">판매 기간</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{timeDeals.map((deal) => <Fragment key={deal.timeDealId}><tr><td className="px-5 py-4 font-semibold"><div className="flex items-center gap-3"><div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-orange-50">{deal.imageUrl ? <img src={deal.imageUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-xl" aria-label="이미지 없음">🥕</div>}</div><div className="min-w-0"><p className="truncate">{deal.name}</p><div className="mt-1 font-mono text-[10px] text-slate-400">{deal.timeDealId}</div></div></div></td><td className="px-5 py-4"><StatusBadge tone={deal.status === 'ACTIVE' ? 'green' : deal.status === 'STOPPED' ? 'red' : 'orange'}>{deal.status}</StatusBadge></td><td className="px-5 py-4">{deal.dealPrice.toLocaleString('ko-KR')}원<div className="text-xs text-slate-400">할인율 {deal.discountRate}%</div></td><td className="px-5 py-4">{deal.stock.availableQuantity}개<div className="text-xs text-slate-400">예약 {deal.stock.reservedQuantity} · 판매 {deal.stock.soldQuantity}</div></td><td className="px-5 py-4 text-xs">{new Date(deal.startAt).toLocaleString('ko-KR')}<br />~ {new Date(deal.endAt).toLocaleString('ko-KR')}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-2">{deal.status === 'SCHEDULED' && <><button type="button" onClick={() => { setEditingId(deal.timeDealId); setEditName(deal.name); setEditDiscountRate(String(deal.discountRate)) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold">수정</button><label className="cursor-pointer rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">이미지 등록<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) mutations.uploadTimeDealImage.mutate({ timeDealId: deal.timeDealId, file }) }} /></label></>}{deal.status === 'ACTIVE' && <button type="button" onClick={() => mutations.stopTimeDeal.mutate(deal.timeDealId)} className="rounded-lg bg-orange-100 px-3 py-2 text-xs font-bold text-orange-700">중지</button>}{deal.status === 'SCHEDULED' && <button type="button" onClick={() => { if (window.confirm('이 타임딜을 삭제하시겠습니까?')) mutations.deleteTimeDeal.mutate(deal.timeDealId) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">삭제</button>}</div></td></tr>{editingId === deal.timeDealId && <tr><td colSpan={6} className="bg-slate-50 px-5 py-4"><form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); mutations.updateTimeDeal.mutate({ timeDealId: deal.timeDealId, input: { name: editName, discountRate: Number(editDiscountRate) } }, { onSuccess: () => setEditingId(null) }) }}><SellerFormField label="상품명"><input required value={editName} onChange={(event) => setEditName(event.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="할인율"><input required type="number" min="0" step="0.1" value={editDiscountRate} onChange={(event) => setEditDiscountRate(event.target.value)} className="w-28 rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><button className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white">저장</button><button type="button" onClick={() => setEditingId(null)} className="rounded-lg bg-white px-3 py-2 text-xs font-bold">취소</button></form></td></tr>}</Fragment>)}</tbody></table></div>}
-      {showCreate && <form className="grid gap-3 rounded-2xl border border-orange-100 bg-orange-50 p-5 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); mutations.createTimeDealWithImage.mutate({ input: { name: form.name, description: form.description, productGrade: form.productGrade, origin: form.origin, harvestedDate: form.harvestedDate, originalPrice: Number(form.originalPrice), discountRate: Number(form.discountRate), startAt: new Date(form.startAt).toISOString(), endAt: new Date(form.endAt).toISOString(), maxPurchaseQuantity: Number(form.maxPurchaseQuantity), initialQuantity: Number(form.initialQuantity), lowStockThreshold: Number(form.lowStockThreshold) }, file: imageFile ?? undefined }, { onSuccess: (result) => { setSuccessMessage(`타임딜 생성이 완료되었습니다.${imageFile ? ' 이미지도 등록되었습니다.' : ''} 생성된 타임딜 ID: ${result.timeDealId}`); setImageFile(null); setForm((current) => ({ ...current, name: '', description: '', originalPrice: '', initialQuantity: '' })); setShowCreate(false) } }) }}>
-        <div className="sm:col-span-2"><h3 className="font-bold text-slate-950">타임딜 등록</h3><p className="mt-1 text-xs text-slate-500">일반 상품과 연결하지 않는 독립 타임딜을 등록합니다.</p></div>
+      {timeDealsQuery.isError && <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">내 타임딜 목록을 불러오지 못했어요.</div>}
+      {!timeDealsQuery.isPending && !timeDealsQuery.isError && timeDeals.length === 0 && <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">아직 등록한 타임딜이 없어요. 오른쪽 위 타임딜 등록으로 시작해 보세요.</div>}
+      {timeDeals.length > 0 && <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[980px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품명</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">가격</th><th className="px-5 py-3">재고</th><th className="px-5 py-3">판매 기간</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{timeDeals.map((deal) => <Fragment key={deal.timeDealId}><tr><td className="px-5 py-4 font-semibold"><div className="flex items-center gap-3"><div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-orange-50">{deal.imageUrl ? <img src={deal.imageUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-orange-300" aria-label="이미지 없음"><Icon name="leaf" /></div>}</div><div className="min-w-0"><p className="truncate">{deal.name}</p><div className="mt-1 font-mono text-[10px] text-slate-400">{deal.timeDealId}</div></div></div></td><td className="px-5 py-4"><StatusBadge tone={deal.status === 'ACTIVE' ? 'green' : deal.status === 'STOPPED' ? 'red' : 'orange'}>{timeDealStatusLabel(deal.status)}</StatusBadge></td><td className="px-5 py-4">{deal.dealPrice.toLocaleString('ko-KR')}원<div className="text-xs text-slate-400">할인율 {deal.discountRate}%</div></td><td className="px-5 py-4">{deal.stock.availableQuantity}개<div className="text-xs text-slate-400">예약 {deal.stock.reservedQuantity} · 판매 {deal.stock.soldQuantity}</div></td><td className="px-5 py-4 text-xs">{new Date(deal.startAt).toLocaleString('ko-KR')}<br />~ {new Date(deal.endAt).toLocaleString('ko-KR')}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-2">{deal.status === 'SCHEDULED' && <><button type="button" onClick={() => setEditingId(editingId === deal.timeDealId ? null : deal.timeDealId)} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold">수정</button><label className="cursor-pointer whitespace-nowrap rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 focus-within:ring-2 focus-within:ring-emerald-400">{mutations.uploadTimeDealImage.isPending && mutations.uploadTimeDealImage.variables?.timeDealId === deal.timeDealId ? '올리는 중' : '이미지 등록'}<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (file) mutations.uploadTimeDealImage.mutate({ timeDealId: deal.timeDealId, file }); event.target.value = '' }} /></label></>}{deal.status === 'ACTIVE' && <button type="button" onClick={() => mutations.stopTimeDeal.mutate(deal.timeDealId)} className="rounded-lg bg-orange-100 px-3 py-2 text-xs font-bold text-orange-700">중지</button>}{deal.status === 'SCHEDULED' && <button type="button" onClick={() => { if (window.confirm('이 타임딜을 삭제할까요?')) mutations.deleteTimeDeal.mutate(deal.timeDealId) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">삭제</button>}</div></td></tr></Fragment>)}</tbody></table></div>}
+      {showCreate && <form className="grid gap-3 rounded-2xl border border-orange-100 bg-orange-50 p-5 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); mutations.createTimeDealWithImage.mutate({ input: { name: form.name, description: form.description, productGrade: form.productGrade, origin: form.origin, harvestedDate: form.harvestedDate, originalPrice: Number(form.originalPrice), discountRate: Number(form.discountRate), startAt: new Date(form.startAt).toISOString(), endAt: new Date(form.endAt).toISOString(), maxPurchaseQuantity: Number(form.maxPurchaseQuantity), initialQuantity: Number(form.initialQuantity), lowStockThreshold: Number(form.lowStockThreshold) }, file: imageFile ?? undefined }, { onSuccess: (result) => { setSuccessMessage(`타임딜을 만들었어요.${imageFile ? ' 이미지도 올렸어요.' : ''} (${result.timeDealId.slice(-8)})`); setImageFile(null); setForm((current) => ({ ...current, name: '', description: '', originalPrice: '', initialQuantity: '' })); setShowCreate(false) } }) }}>
+        <div className="sm:col-span-2"><h3 className="font-bold text-slate-950">타임딜 등록</h3><p className="mt-1 text-xs text-slate-500">일반 상품과 따로 관리하는 타임딜이에요. 일반 상품을 타임딜로 바꾸려면 상품 관리의 타임딜 전환을 쓰세요.</p></div>
         <SellerFormField label="타임딜 상품명"><input required value={form.name} onChange={(event) => update('name', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="원산지"><input required value={form.origin} onChange={(event) => update('origin', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="타임딜 설명"><textarea value={form.description} onChange={(event) => update('description', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="상품 품질"><select value={form.productGrade} onChange={(event) => update('productGrade', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"><option value="NORMAL">일반 품질</option><option value="UGLY">못난이 상품</option></select></SellerFormField><SellerFormField label="수확일"><input required type="date" value={form.harvestedDate} onChange={(event) => update('harvestedDate', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="정가"><input required type="number" min="0" value={form.originalPrice} onChange={(event) => update('originalPrice', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="할인율"><input required type="number" min="0" step="0.1" value={form.discountRate} onChange={(event) => update('discountRate', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="초기 타임딜 재고"><input required type="number" min="1" value={form.initialQuantity} onChange={(event) => update('initialQuantity', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="최대 구매 수량"><input required type="number" min="1" value={form.maxPurchaseQuantity} onChange={(event) => update('maxPurchaseQuantity', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="재고 부족 기준"><input required type="number" min="0" value={form.lowStockThreshold} onChange={(event) => update('lowStockThreshold', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="판매 시작 일시"><input required type="datetime-local" value={form.startAt} onChange={(event) => update('startAt', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="판매 종료 일시"><input required type="datetime-local" value={form.endAt} onChange={(event) => update('endAt', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="대표 이미지"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setImageFile(event.target.files?.[0] ?? null)} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></SellerFormField>
-        {mutations.createTimeDealWithImage.isError && <p className="sm:col-span-2 text-xs text-red-600">타임딜 또는 이미지 등록에 실패했습니다.</p>}<button disabled={mutations.createTimeDealWithImage.isPending} className="sm:col-span-2 rounded-lg bg-orange-500 py-2.5 text-sm font-bold text-white disabled:opacity-50">{mutations.createTimeDealWithImage.isPending ? '타임딜과 이미지 등록 중...' : '타임딜 생성하기'}</button>
+        {mutations.createTimeDealWithImage.isError && <p className="sm:col-span-2 text-xs text-red-600">{errorMessage(mutations.createTimeDealWithImage.error, '타임딜을 만들지 못했어요. 판매 기간이 지금보다 뒤인지 확인해 주세요.')}</p>}<button disabled={mutations.createTimeDealWithImage.isPending} className="sm:col-span-2 rounded-lg bg-orange-500 py-2.5 text-sm font-bold text-white disabled:opacity-50">{mutations.createTimeDealWithImage.isPending ? '만드는 중' : '타임딜 만들기'}</button>
       </form>}
       {editingDeal && (
         <SellerTimeDealFullEditForm
@@ -3303,6 +3372,7 @@ function SellerTimeDealManagement() {
             mutations.updateTimeDeal.mutate({
               timeDealId: editingDeal.timeDealId,
               input: {
+                name: editForm.name,
                 description: editForm.description,
                 productGrade: editForm.productGrade as 'NORMAL' | 'UGLY',
                 origin: editForm.origin,
@@ -3336,7 +3406,7 @@ function SellerTimeDealStockManagement() {
 
     if (editingAction === 'transfer') {
       if (!deal.productId) {
-        setStockMessage({ type: 'error', text: '일반 상품과 연결되지 않은 타임딜입니다.' })
+        setStockMessage({ type: 'error', text: '일반 상품에서 바꾼 타임딜만 재고를 옮겨 올 수 있어요.' })
         return
       }
       mutations.transferTimeDealStock.mutate(
@@ -3344,12 +3414,12 @@ function SellerTimeDealStockManagement() {
         {
           onSuccess: () => {
             setEditingId(null)
-            setStockMessage({ type: 'success', text: '일반 상품 재고가 타임딜로 이관되었습니다.' })
+            setStockMessage({ type: 'success', text: '일반 상품 재고를 타임딜로 옮겼어요.' })
           },
           onError: (error) =>
             setStockMessage({
               type: 'error',
-              text: sellerActionErrorMessage(error, '일반 상품 재고 이관에 실패했습니다. 이관 수량과 타임딜 상태를 확인해주세요.'),
+              text: sellerActionErrorMessage(error, '일반 상품 재고 이관에 실패했어요. 이관 수량과 타임딜 상태를 확인해 주세요.'),
             }),
         },
       )
@@ -3361,12 +3431,12 @@ function SellerTimeDealStockManagement() {
       {
         onSuccess: () => {
           setEditingId(null)
-          setStockMessage({ type: 'success', text: '타임딜 재고가 조정되었습니다.' })
+          setStockMessage({ type: 'success', text: '타임딜 재고를 바꿨어요.' })
         },
         onError: (error) =>
           setStockMessage({
             type: 'error',
-            text: sellerActionErrorMessage(error, '타임딜 재고 조정에 실패했습니다. 조정 수량과 타임딜 상태를 확인해주세요.'),
+            text: sellerActionErrorMessage(error, '타임딜 재고 조정에 실패했어요. 조정 수량과 타임딜 상태를 확인해 주세요.'),
           }),
       },
     )
@@ -3375,20 +3445,19 @@ function SellerTimeDealStockManagement() {
   return (
     <section className="mt-8 space-y-5">
       <div>
-        <p className="text-sm font-bold text-orange-600">TIME DEAL STOCK</p>
-        <h2 className="mt-2 font-bold text-slate-950">타임딜 재고 관리</h2>
-        <p className="mt-1 text-sm text-slate-500">판매 예정(SCHEDULED) 타임딜만 재고를 조정하거나 일반 상품 재고를 이관할 수 있습니다.</p>
+        <h2 className="font-bold text-slate-950">타임딜 재고 관리</h2>
+        <p className="mt-1 text-sm text-slate-500">오픈 전 타임딜만 재고를 바꾸거나 일반 상품 재고를 옮겨 올 수 있어요.</p>
       </div>
       {sellerMutationPending(mutations) && <SellerActionOverlay />}
       {stockMessage && <div role="status" className={`rounded-xl border px-4 py-3 text-sm font-semibold ${stockMessage.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'}`}>{stockMessage.text}</div>}
       <div className="rounded-2xl border border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-5 py-4">
           <h3 className="font-bold text-slate-950">타임딜별 재고 현황</h3>
-          <p className="mt-1 text-xs text-slate-500">판매 가능·예약·판매 완료 수량을 타임딜 단위로 관리합니다.</p>
+          <p className="mt-1 text-xs text-slate-500">판매 가능·예약·판매 완료 수량을 타임딜 단위로 관리해요.</p>
         </div>
-        {stocksQuery.isPending && <div className="p-10 text-center text-sm text-slate-500">재고를 불러오는 중입니다.</div>}
-        {stocksQuery.isError && <div className="p-10 text-center text-sm text-red-600">타임딜 재고를 불러오지 못했습니다.</div>}
-        {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <div className="p-10 text-center text-sm text-slate-500">관리할 타임딜 재고가 없습니다.</div>}
+        {stocksQuery.isPending && <div className="p-10 text-center text-sm text-slate-500">재고를 불러오는 중이에요.</div>}
+        {stocksQuery.isError && <div className="p-10 text-center text-sm text-red-600">타임딜 재고를 불러오지 못했어요.</div>}
+        {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <div className="p-10 text-center text-sm text-slate-500">관리할 타임딜 재고가 없어요.</div>}
         {stocks.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
@@ -3401,7 +3470,7 @@ function SellerTimeDealStockManagement() {
                     <td className="px-5 py-4 font-mono text-xs">{deal.timeDealId}</td>
                     <td className="px-5 py-4">
                       <StatusBadge tone={deal.status === 'SCHEDULED' ? 'blue' : deal.status === 'ACTIVE' ? 'green' : 'slate'}>
-                        {deal.status}
+                        {timeDealStatusLabel(deal.status)}
                       </StatusBadge>
                     </td>
                     <td className="px-5 py-4">{deal.stock.availableQuantity}개</td>
@@ -3417,7 +3486,7 @@ function SellerTimeDealStockManagement() {
                       ) : (
                         <div className="flex flex-wrap gap-2">
                           <button type="button" disabled={deal.status !== 'SCHEDULED'} onClick={() => { setEditingId(deal.timeDealId); setEditingAction('adjust'); setQuantity(''); setStockMessage(null) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-40">재고 조정</button>
-                          <button type="button" disabled={deal.status !== 'SCHEDULED' || !deal.productId} title={!deal.productId ? '일반 상품과 연결된 타임딜만 이관할 수 있습니다.' : undefined} onClick={() => { setEditingId(deal.timeDealId); setEditingAction('transfer'); setQuantity(''); setStockMessage(null) }} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40">일반 상품에서 이관</button>
+                          <button type="button" disabled={deal.status !== 'SCHEDULED' || !deal.productId} title={!deal.productId ? '일반 상품과 연결된 타임딜만 이관할 수 있어요.' : undefined} onClick={() => { setEditingId(deal.timeDealId); setEditingAction('transfer'); setQuantity(''); setStockMessage(null) }} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40">일반 상품에서 이관</button>
                           {deal.status !== 'SCHEDULED' && <span className="self-center text-xs text-slate-400">판매 예정 상태에서만 관리 가능</span>}
                         </div>
                       )}
@@ -3433,97 +3502,112 @@ function SellerTimeDealStockManagement() {
   )
 }
 
+function useTableLabels() {
+  // 모바일에서 표를 카드처럼 쌓을 때 각 칸 앞에 머리글을 붙인다 (index.css의 .dash-tables)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = ref.current
+    if (!root) return
+    const label = () => {
+      root.querySelectorAll('table').forEach((table) => {
+        const heads = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent?.trim() ?? '')
+        if (heads.length === 0) return
+        table.querySelectorAll('tbody tr').forEach((row) => {
+          const cells = Array.from(row.children)
+          if (cells.length !== heads.length) return
+          cells.forEach((cell, index) => {
+            if (heads[index] && cell.getAttribute('data-label') !== heads[index]) cell.setAttribute('data-label', heads[index])
+          })
+        })
+      })
+    }
+    label()
+    const observer = new MutationObserver(label)
+    observer.observe(root, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [])
+  return ref
+}
+
 function DashboardLayout({ children, role }: { children: ReactNode; role: 'seller' | 'admin' }) {
   const seller = role === 'seller'
   const navigate = useNavigate()
+  const tablesRef = useTableLabels()
   const links = seller
     ? [
         ['/seller', '대시보드'],
-        ['/seller/products', '상품 관리'],
-        ['/seller/stocks', '재고 관리'],
-        ['/seller/time-deals', '타임딜 관리'],
-        ['/seller/time-deals/stocks', '타임딜 재고 관리'],
-        ['/seller/orders', '주문·배송'],
+        ['/seller/orders', '주문, 배송'],
         ['/seller/refunds', '환불'],
+        ['/seller/products', '상품'],
+        ['/seller/stocks', '재고'],
+        ['/seller/time-deals', '타임딜'],
+        ['/seller/time-deals/stocks', '타임딜 재고'],
         ['/seller/settlements', '정산'],
       ]
     : [
-        ['/admin', '운영 대시보드'],
+        ['/admin', '할 일'],
         ['/admin/sellers', '판매자 승인'],
-        ['/admin/products', '상품 운영'],
-        ['/admin/orders', '주문·환불'],
-        ['/admin/stocks', '재고 운영'],
-        ['/admin/settlements', '정산 운영'],
+        ['/admin/settlements', '정산'],
+        ['/admin/orders', '배송, 환불'],
+        ['/admin/products', '상품'],
+        ['/admin/stocks', '재고'],
       ]
+  const linkClass = (isActive: boolean) =>
+    `block whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold ${isActive ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'}`
   return (
     <div className="min-h-screen bg-slate-50">
+      <DemoBar />
       <header className="border-b border-slate-200 bg-white">
-        <div className="flex h-16 items-center justify-between px-5 sm:px-8">
+        <div className="flex h-16 items-center justify-between gap-3 px-5 sm:px-8">
           <Link to="/" className="text-xl font-black text-emerald-700">
             parut<span className="text-orange-500">.</span>
           </Link>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 whitespace-nowrap">
             <StatusBadge tone={seller ? 'green' : 'blue'}>
-              {seller ? 'SELLER' : 'ADMIN'}
+              {seller ? '판매자 센터' : '관리자'}
             </StatusBadge>
-            {seller ? (
-              <>
-                <Link to="/" className="text-sm font-semibold text-slate-500 hover:text-slate-900">
-                  서비스 보기
-                </Link>
-                <button
-                  type="button"
-                  className="text-sm font-semibold text-slate-500 hover:text-slate-900"
-                  onClick={async () => {
-                    await logout()
-                    navigate('/seller/login')
-                  }}
-                >
-                  로그아웃
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="text-sm font-semibold text-slate-500 hover:text-slate-900"
-                onClick={async () => {
-                  await logout()
-                  navigate('/admin/login')
-                }}
-              >
-                로그아웃
-              </button>
-            )}
+            <Link to="/" className="hidden text-sm font-semibold text-slate-500 hover:text-slate-900 sm:inline">
+              서비스 보기
+            </Link>
+            <button
+              type="button"
+              className="text-sm font-semibold text-slate-500 hover:text-slate-900"
+              onClick={async () => {
+                await logout()
+                notifyAuthChange()
+                navigate(seller ? '/seller/login' : '/admin/login')
+              }}
+            >
+              로그아웃
+            </button>
           </div>
         </div>
+        <nav aria-label={seller ? '판매자 메뉴' : '관리자 메뉴'} className="flex gap-1 overflow-x-auto border-t border-slate-100 px-3 py-2 md:hidden">
+          {links.map(([to, label]) => (
+            <NavLink key={to} to={to} end={to === `/${role}` || to === '/seller/time-deals'} className={({ isActive }) => linkClass(isActive)}>
+              {label}
+            </NavLink>
+          ))}
+        </nav>
       </header>
       <div className="mx-auto flex max-w-7xl">
-        <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-white px-4 py-8 md:block">
-          <p className="px-3 text-xs font-bold uppercase tracking-wider text-slate-400">
-            {seller ? 'Seller Center' : 'Admin Console'}
-          </p>
-          <nav className="mt-4 space-y-1">
+        <aside className="hidden w-56 shrink-0 border-r border-slate-200 bg-white px-4 py-8 md:block">
+          <nav aria-label={seller ? '판매자 메뉴' : '관리자 메뉴'} className="space-y-1">
             {links.map(([to, label]) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={to === `/${role}` || to === '/seller/time-deals'}
-                className={({ isActive }) =>
-                  `block rounded-xl px-3 py-2.5 text-sm font-semibold ${isActive ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'}`
-                }
-              >
+              <NavLink key={to} to={to} end={to === `/${role}` || to === '/seller/time-deals'} className={({ isActive }) => linkClass(isActive)}>
                 {label}
               </NavLink>
             ))}
           </nav>
         </aside>
-        <main className="min-w-0 flex-1 p-5 sm:p-8">{children}</main>
+        <main ref={tablesRef} className="dash-tables min-w-0 flex-1 p-5 sm:p-8">{children}</main>
       </div>
     </div>
   )
 }
 
 function AdminProductManagement() {
+
   const productsQuery = useProducts({ size: 50 })
   const activeTimeDealsQuery = useTimeDeals({ status: 'ACTIVE', size: 50 })
   const scheduledTimeDealsQuery = useTimeDeals({ status: 'SCHEDULED', size: 50 })
@@ -3535,34 +3619,116 @@ function AdminProductManagement() {
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-5 py-4">
           <h2 className="font-bold">일반 상품</h2>
-          <p className="mt-1 text-sm text-slate-500">공개 상품 API에서 조회되는 일반 상품 목록입니다.</p>
+          <p className="mt-1 text-sm text-slate-500">구매자에게 보이는 판매 중 상품이에요.</p>
         </div>
         {productsQuery.isPending && <div className="h-40 animate-pulse bg-slate-50" />}
-        {productsQuery.isError && <p className="p-10 text-center text-sm text-red-600">일반 상품을 불러오지 못했습니다.</p>}
-        {!productsQuery.isPending && !productsQuery.isError && products.length === 0 && <p className="p-10 text-center text-sm text-slate-500">조회되는 일반 상품이 없습니다.</p>}
-        {products.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품</th><th className="px-5 py-3">카테고리</th><th className="px-5 py-3">판매가</th><th className="px-5 py-3">상품 ID</th></tr></thead><tbody className="divide-y divide-slate-100">{products.map((product) => <tr key={product.productId}><td className="px-5 py-4 font-semibold">{product.name}</td><td className="px-5 py-4 text-slate-500">{product.category}</td><td className="px-5 py-4">{money(product.price)}</td><td className="px-5 py-4 font-mono text-xs">{product.productId}</td></tr>)}</tbody></table></div>}
+        {productsQuery.isError && <p className="p-10 text-center text-sm text-red-600">일반 상품을 불러오지 못했어요.</p>}
+        {!productsQuery.isPending && !productsQuery.isError && products.length === 0 && <p className="p-10 text-center text-sm text-slate-500">조회되는 일반 상품이 없어요.</p>}
+        {products.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품</th><th className="px-5 py-3">카테고리</th><th className="px-5 py-3">판매가</th><th className="px-5 py-3">상품 ID</th></tr></thead><tbody className="divide-y divide-slate-100">{products.map((product) => <tr key={product.productId}><td className="px-5 py-4 font-semibold">{product.name}</td><td className="px-5 py-4 text-slate-500">{categoryLabel(product.category)}</td><td className="px-5 py-4">{money(product.price)}</td><td className="px-5 py-4 font-mono text-xs">{product.productId}</td></tr>)}</tbody></table></div>}
       </div>
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-bold">타임딜 상품</h2><p className="mt-1 text-sm text-slate-500">활성·예약된 타임딜을 별도 영역에서 조회합니다.</p></div>
-        {activeTimeDealsQuery.isPending || scheduledTimeDealsQuery.isPending ? <div className="h-40 animate-pulse bg-slate-50" /> : activeTimeDealsQuery.isError || scheduledTimeDealsQuery.isError ? <p className="p-10 text-center text-sm text-red-600">타임딜 상품을 불러오지 못했습니다.</p> : timeDeals.length === 0 ? <p className="p-10 text-center text-sm text-slate-500">조회되는 타임딜 상품이 없습니다.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">판매가</th><th className="px-5 py-3">판매 가능</th><th className="px-5 py-3">판매 기간</th></tr></thead><tbody className="divide-y divide-slate-100">{timeDeals.map((deal) => <tr key={deal.timeDealId}><td className="px-5 py-4 font-semibold">{deal.name}</td><td className="px-5 py-4"><StatusBadge tone={deal.status === 'ACTIVE' ? 'green' : 'orange'}>{deal.status}</StatusBadge></td><td className="px-5 py-4">{money(deal.dealPrice)}</td><td className="px-5 py-4">{deal.stock.availableQuantity}개</td><td className="px-5 py-4 text-xs text-slate-500">{new Date(deal.startAt).toLocaleString('ko-KR')}<br />~ {new Date(deal.endAt).toLocaleString('ko-KR')}</td></tr>)}</tbody></table></div>}
+        <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-bold">타임딜 상품</h2><p className="mt-1 text-sm text-slate-500">활성·예약된 타임딜을 별도 영역에서 조회해요.</p></div>
+        {activeTimeDealsQuery.isPending || scheduledTimeDealsQuery.isPending ? <div className="h-40 animate-pulse bg-slate-50" /> : activeTimeDealsQuery.isError || scheduledTimeDealsQuery.isError ? <p className="p-10 text-center text-sm text-red-600">타임딜 상품을 불러오지 못했어요.</p> : timeDeals.length === 0 ? <p className="p-10 text-center text-sm text-slate-500">조회되는 타임딜 상품이 없어요.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">판매가</th><th className="px-5 py-3">판매 가능</th><th className="px-5 py-3">판매 기간</th></tr></thead><tbody className="divide-y divide-slate-100">{timeDeals.map((deal) => <tr key={deal.timeDealId}><td className="px-5 py-4 font-semibold">{deal.name}</td><td className="px-5 py-4"><StatusBadge tone={deal.status === 'ACTIVE' ? 'green' : 'orange'}>{timeDealStatusLabel(deal.status)}</StatusBadge></td><td className="px-5 py-4">{money(deal.dealPrice)}</td><td className="px-5 py-4">{deal.stock.availableQuantity}개</td><td className="px-5 py-4 text-xs text-slate-500">{new Date(deal.startAt).toLocaleString('ko-KR')}<br />~ {new Date(deal.endAt).toLocaleString('ko-KR')}</td></tr>)}</tbody></table></div>}
       </div>
     </section>
   )
 }
 
+function shortId(id: string | null | undefined) {
+  return id ? id.slice(-8) : '-'
+}
+
+function formatDateTime(value: string | null | undefined) {
+  return value ? new Date(value).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'
+}
+
+function refundStatusLabel(status: Refund['status']) {
+  return { REQUESTED: '요청됨', APPROVED: '승인', REJECTED: '거절', CANCELED: '요청 취소' }[status]
+}
+
+function refundStatusTone(status: Refund['status']): 'orange' | 'green' | 'red' | 'slate' {
+  return status === 'REQUESTED' ? 'orange' : status === 'APPROVED' ? 'green' : status === 'REJECTED' ? 'red' : 'slate'
+}
+
 function AdminOrderRefundManagement() {
+  const [deliveryStatus, setDeliveryStatus] = useState<Delivery['status'] | ''>('')
+  const [refundStatus, setRefundStatus] = useState<Refund['status'] | ''>('REQUESTED')
+  const deliveriesQuery = useAdminDeliveries({ status: deliveryStatus || undefined })
+  const refundsQuery = useAdminRefunds({ status: refundStatus || undefined })
+  const deliveries = deliveriesQuery.data?.content ?? []
+  const refunds = refundsQuery.data?.content ?? []
+  const selectClass = 'rounded-lg border border-slate-200 px-3 py-2 text-sm'
+
   return (
-    <section className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6">
-      <h2 className="font-bold text-slate-700">주문·환불 운영</h2>
-      <p className="mt-2 text-sm leading-6 text-slate-500">
-        관리자용 전체 주문 목록 API가 준비되면 주문별 상품 상태와 환불 요청·완료 정보를 연결할 예정입니다.
+    <section className="mt-8 space-y-5">
+      <p className="rounded-xl bg-white px-4 py-3 text-sm text-slate-500 ring-1 ring-slate-200">
+        배송 시작과 환불 승인, 거절은 판매자가 해요. 관리자는 전체 흐름을 조회해요.
       </p>
-      <StatusBadge tone="orange">추후 개발 예정</StatusBadge>
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="font-bold">배송</h2>
+            <p className="mt-1 text-xs text-slate-500">{deliveriesQuery.data ? `${deliveriesQuery.data.pageInfo.totalElements}건` : ' '}</p>
+          </div>
+          <select aria-label="배송 상태" value={deliveryStatus} onChange={(event) => setDeliveryStatus(event.target.value as Delivery['status'] | '')} className={selectClass}>
+            <option value="">전체</option><option value="PREPARING">배송 준비</option><option value="SHIPPED">배송 중</option><option value="DELIVERED">배송 완료</option>
+          </select>
+        </div>
+        {deliveriesQuery.isPending ? <div className="h-40 animate-pulse bg-slate-50" /> : deliveriesQuery.isError ? <p className="p-10 text-center text-sm text-red-600">배송 목록을 불러오지 못했어요.</p> : deliveries.length === 0 ? <p className="p-10 text-center text-sm text-slate-500">해당하는 배송이 없어요.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">주문</th><th className="px-5 py-3">판매자</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">송장</th><th className="px-5 py-3">출발</th><th className="px-5 py-3">도착</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {deliveries.map((delivery) => (
+                  <tr key={delivery.deliveryId}>
+                    <td className="px-5 py-4 font-mono text-xs">{shortId(delivery.orderId)}</td>
+                    <td className="px-5 py-4 font-mono text-xs">{shortId(delivery.sellerId)}</td>
+                    <td className="px-5 py-4"><StatusBadge tone={deliveryStatusTone(delivery.status)}>{deliveryStatusLabel(delivery.status)}</StatusBadge></td>
+                    <td className="px-5 py-4 font-mono text-xs">{delivery.trackingNumber ?? '-'}</td>
+                    <td className="px-5 py-4 text-xs text-slate-500">{formatDateTime(delivery.shippedAt)}</td>
+                    <td className="px-5 py-4 text-xs text-slate-500">{formatDateTime(delivery.deliveredAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="font-bold">환불</h2>
+            <p className="mt-1 text-xs text-slate-500">{refundsQuery.data ? `${refundsQuery.data.pageInfo.totalElements}건` : ' '}</p>
+          </div>
+          <select aria-label="환불 상태" value={refundStatus} onChange={(event) => setRefundStatus(event.target.value as Refund['status'] | '')} className={selectClass}>
+            <option value="">전체</option><option value="REQUESTED">요청됨</option><option value="APPROVED">승인</option><option value="REJECTED">거절</option><option value="CANCELED">요청 취소</option>
+          </select>
+        </div>
+        {refundsQuery.isPending ? <div className="h-40 animate-pulse bg-slate-50" /> : refundsQuery.isError ? <p className="p-10 text-center text-sm text-red-600">환불 목록을 불러오지 못했어요.</p> : refunds.length === 0 ? <p className="p-10 text-center text-sm text-slate-500">해당하는 환불이 없어요.</p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">요청일</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">금액</th><th className="px-5 py-3">사유</th><th className="px-5 py-3">판매자</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {refunds.map((refund) => (
+                  <tr key={refund.refundId}>
+                    <td className="px-5 py-4 text-xs text-slate-500">{formatDateTime(refund.requestedAt)}</td>
+                    <td className="px-5 py-4"><StatusBadge tone={refundStatusTone(refund.status)}>{refundStatusLabel(refund.status)}</StatusBadge></td>
+                    <td className="px-5 py-4 font-semibold">{money(refund.refundAmount)}</td>
+                    <td className="px-5 py-4 text-slate-600">{refund.reason}{refund.rejectionReason && <span className="mt-1 block text-xs text-red-600">거절 사유: {refund.rejectionReason}</span>}</td>
+                    <td className="px-5 py-4 font-mono text-xs">{shortId(refund.sellerId)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </section>
   )
 }
 
 function AdminStockManagement() {
+
   const stocksQuery = useSellerStocks(1, 50)
   const stocks = stocksQuery.data?.content ?? []
 
@@ -3570,10 +3736,10 @@ function AdminStockManagement() {
     <section className="mt-8 space-y-5">
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
         <h2 className="font-bold">일반 상품 재고</h2>
-        <p className="mt-1 text-sm text-slate-500">관리자 권한으로 전체 일반 상품의 재고 현황을 조회합니다.</p>
+        <p className="mt-1 text-sm text-slate-500">관리자 권한으로 전체 일반 상품의 재고 현황을 조회해요.</p>
         {stocksQuery.isPending && <div className="mt-5 h-40 animate-pulse rounded-xl bg-slate-100" />}
-        {stocksQuery.isError && <p className="mt-5 text-sm text-red-600">일반 상품 재고를 불러오지 못했습니다.</p>}
-        {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <p className="mt-5 rounded-xl bg-slate-50 px-4 py-10 text-center text-sm text-slate-500">조회할 일반 상품 재고가 없습니다.</p>}
+        {stocksQuery.isError && <p className="mt-5 text-sm text-red-600">일반 상품 재고를 불러오지 못했어요.</p>}
+        {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <p className="mt-5 rounded-xl bg-slate-50 px-4 py-10 text-center text-sm text-slate-500">조회할 일반 상품 재고가 없어요.</p>}
         {stocks.length > 0 && (
           <div className="mt-5 overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-sm">
@@ -3586,18 +3752,13 @@ function AdminStockManagement() {
                     <td className="px-5 py-4 font-mono text-xs">{stock.productId}</td>
                     <td className="px-5 py-4">{stock.totalQuantity}개</td>
                     <td className="px-5 py-4">{stock.availableQuantity}개</td>
-                    <td className="px-5 py-4"><StatusBadge tone={stock.status === 'AVAILABLE' ? 'green' : 'orange'}>{stock.status}</StatusBadge></td>
+                    <td className="px-5 py-4"><StatusBadge tone={stock.status === 'AVAILABLE' ? 'green' : 'orange'}>{stockStatusLabel(stock.status)}</StatusBadge></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </div>
-      <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6">
-        <h2 className="font-bold text-slate-700">타임딜 재고</h2>
-        <p className="mt-2 text-sm text-slate-500">관리자용 타임딜 전체 재고 조회 API가 준비되면 연결할 예정입니다.</p>
-        <StatusBadge tone="orange">추후 개발 예정</StatusBadge>
       </div>
     </section>
   )
@@ -3611,8 +3772,19 @@ function DashboardPage({
   section?: string
 }) {
   const seller = role === 'seller'
-  const sellerProductsQuery = useSellerProducts({ status: 'ON_SALE', size: 50 }, seller)
-  const sellerSettlementsQuery = useSellerSettlements('COMPLETED', seller)
+  const onDashboard = section === 'dashboard'
+  const sellerProductsQuery = useSellerProducts({ status: 'ON_SALE', size: 50 }, seller && onDashboard)
+  const sellerSettlementsQuery = useSellerSettlements('COMPLETED', seller && onDashboard)
+  const preparingQuery = useSellerDeliveries({ status: 'PREPARING', size: 50 }, seller && onDashboard)
+  const sellerRefundsQuery = useRefunds(seller && onDashboard, 'REQUESTED')
+  const applicationsQuery = useSellerApplications('', 0, !seller && onDashboard)
+  const pendingSettlementsQuery = useQuery({
+    queryKey: ['admin', 'settlements', 'PENDING', 'count'],
+    queryFn: () => getAdminSettlements('PENDING', 0),
+    enabled: !seller && onDashboard,
+  })
+  const adminRefundsQuery = useAdminRefunds({ status: 'REQUESTED', size: 1 }, !seller && onDashboard)
+  const adminPreparingQuery = useAdminDeliveries({ status: 'PREPARING', size: 1 }, !seller && onDashboard)
   const currentDate = new Date()
   const currentMonthSettlementAmount = (sellerSettlementsQuery.data?.content ?? [])
     .filter((settlement) => {
@@ -3621,90 +3793,57 @@ function DashboardPage({
       return settledAt.getFullYear() === currentDate.getFullYear() && settledAt.getMonth() === currentDate.getMonth()
     })
     .reduce((total, settlement) => total + settlement.settlementAmount, 0)
-  const sellerDashboardMetrics = [
-    ['이번 달 주문', '집계 API 없음', '판매자 주문 집계 endpoint 필요'],
-    [
-      '판매 중 상품',
-      sellerProductsQuery.isPending ? '불러오는 중...' : `${sellerProductsQuery.data?.pageInfo.totalElements ?? 0}개`,
-      '상품 목록 API의 전체 건수 기준',
-    ],
-    ['배송 대기', '집계 API 없음', '배송 전체 건수 집계 endpoint 필요'],
-    [
-      '이번 달 정산',
-      sellerSettlementsQuery.isPending ? '불러오는 중...' : money(currentMonthSettlementAmount),
-      '관리자 승인 완료 정산 합계',
-    ],
-  ]
-  const title =
-    section === 'products'
-      ? '상품 관리'
-      : section === 'stocks'
-        ? '재고 관리'
-        : section === 'time-deals'
-          ? '타임딜 관리'
-          : section === 'time-deal-stocks'
-            ? '타임딜 재고 관리'
-        : section === 'orders'
-            ? '주문·배송 관리'
-          : section === 'refunds'
-            ? '환불 관리'
-          : section === 'sellers'
-            ? '판매자 승인'
-            : section === 'settlements'
-              ? '정산 운영'
-              : section === 'admin-products'
-                ? '상품 운영'
-                : section === 'admin-orders'
-                  ? '주문·환불 운영'
-                  : section === 'admin-stocks'
-                    ? '재고 운영'
-                    : seller
-                      ? '판매자 대시보드'
-                      : '운영 대시보드'
+  const countOf = (query: { isPending: boolean; isError: boolean }, value: string) =>
+    query.isPending ? '…' : query.isError ? '-' : value
+  const cursorCount = (data?: { content: unknown[]; pageInfo: { hasNext: boolean } }) =>
+    `${data?.content.length ?? 0}${data?.pageInfo.hasNext ? '+' : ''}건`
+  const pendingApplications = (applicationsQuery.data?.content ?? []).filter((application) => application.status === 'PENDING').length
+
+  const cards: Array<{ label: string; value: string; note: string; to: string }> = seller
+    ? [
+        { label: '배송 시작할 주문', value: countOf(preparingQuery, cursorCount(preparingQuery.data)), note: '결제 끝나고 배송 준비 중', to: '/seller/orders' },
+        { label: '답할 환불 요청', value: countOf(sellerRefundsQuery, cursorCount(sellerRefundsQuery.data)), note: '승인하거나 거절해 주세요', to: '/seller/refunds' },
+        { label: '판매 중 상품', value: countOf(sellerProductsQuery, `${sellerProductsQuery.data?.pageInfo.totalElements ?? 0}개`), note: '일반 상품 기준', to: '/seller/products' },
+        { label: '이번 달 정산 완료', value: countOf(sellerSettlementsQuery, money(currentMonthSettlementAmount)), note: '구매 확정된 주문 기준', to: '/seller/settlements' },
+      ]
+    : [
+        { label: '판매자 승인 대기', value: countOf(applicationsQuery, `${pendingApplications}건`), note: '최근 신청 10건 중', to: '/admin/sellers' },
+        { label: '정산 대기', value: countOf(pendingSettlementsQuery, `${pendingSettlementsQuery.data?.pageInfo.totalElements ?? 0}건`), note: '구매 확정 후 지급 전', to: '/admin/settlements' },
+        { label: '환불 요청', value: countOf(adminRefundsQuery, `${adminRefundsQuery.data?.pageInfo.totalElements ?? 0}건`), note: '판매자 답변 전', to: '/admin/orders' },
+        { label: '배송 준비', value: countOf(adminPreparingQuery, `${adminPreparingQuery.data?.pageInfo.totalElements ?? 0}건`), note: '판매자 배송 시작 전', to: '/admin/orders' },
+      ]
+  const titles: Record<string, string> = {
+    products: '상품 관리',
+    stocks: '재고 관리',
+    'time-deals': '타임딜 관리',
+    'time-deal-stocks': '타임딜 재고 관리',
+    orders: '주문, 배송',
+    refunds: '환불 관리',
+    sellers: '판매자 승인',
+    settlements: seller ? '정산 내역' : '정산',
+    'admin-products': '상품 조회',
+    'admin-orders': '배송, 환불 조회',
+    'admin-stocks': '재고 조회',
+  }
+  const title = titles[section] ?? (seller ? '오늘 할 일' : '운영 할 일')
   return (
     <DashboardLayout role={role}>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-bold text-emerald-700">
-            {seller ? 'SELLER CENTER' : 'ADMIN CONSOLE'}
-          </p>
-          <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-950">{title}</h1>
+      <h1 className="text-2xl font-black tracking-tight text-slate-950 sm:text-3xl">{title}</h1>
+      {onDashboard && (
+        <>
           <p className="mt-2 text-sm text-slate-500">
-            {seller ? '내 상품과 주문을 한 곳에서 관리하세요.' : 'Parut 서비스의 운영 현황입니다.'}
+            {seller ? '처리할 일이 있는 메뉴부터 보여 줘요.' : '사람이 처리해야 하는 일만 모았어요.'}
           </p>
-        </div>
-        {section === 'products' && !seller && (
-          <button
-            type="button"
-            className="rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white"
-          >
-            상품 등록
-          </button>
-        )}
-      </div>
-      {section === 'dashboard' && (
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {(seller
-            ? sellerDashboardMetrics
-            : [
-                ['전체 회원', '1,248명', '이번 주 42명 가입'],
-                ['판매자 승인 대기', '7건', '확인 필요'],
-                ['오늘 주문', '86건', '전일보다 8% 증가'],
-                ['환불 요청', '3건', '처리 필요'],
-              ]
-          ).map(([label, value, note]) => (
-            <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5">
-              <p className="text-sm text-slate-500">{label}</p>
-              <p className="mt-3 text-2xl font-black text-slate-950">{value}</p>
-              <p className="mt-2 text-xs text-emerald-700">{note}</p>
-            </div>
-          ))}
-        </div>
-      )}
-      {section === 'dashboard' && !seller && (
-        <div className="mt-5 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-4 text-sm text-slate-500">
-          현재 대시보드 지표는 샘플 데이터입니다. 전체 회원·주문·환불 집계를 위해 관리자 대시보드 API가 필요하며, API 연결은 추후 개발 예정입니다.
-        </div>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {cards.map((card) => (
+              <Link key={card.label} to={card.to} className="rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-emerald-300 hover:shadow-sm">
+                <p className="text-sm text-slate-500">{card.label}</p>
+                <p className="mt-3 text-2xl font-black text-slate-950">{card.value}</p>
+                <p className="mt-2 text-xs text-slate-500">{card.note}</p>
+              </Link>
+            ))}
+          </div>
+        </>
       )}
       {seller && section === 'products' && <SellerProductManagement />}
       {seller && section === 'stocks' && <SellerStockManagement />}
@@ -3715,9 +3854,7 @@ function DashboardPage({
       {seller && section === 'settlements' && <SellerSettlementManagement />}
       {!seller && section === 'admin-products' && <AdminProductManagement />}
       {!seller && section === 'admin-stocks' && <AdminStockManagement />}
-      {section === 'sellers' && (
-        <AdminSellerApplications />
-      )}
+      {!seller && section === 'sellers' && <AdminSellerApplications />}
       {!seller && section === 'admin-orders' && <AdminOrderRefundManagement />}
       {!seller && section === 'settlements' && <AdminSettlementManagement />}
     </DashboardLayout>
@@ -3725,6 +3862,7 @@ function DashboardPage({
 }
 
 function settlementStatusLabel(status: SettlementStatus) {
+
   return status === 'PENDING' ? '정산 예정' : '정산 완료'
 }
 
@@ -3761,14 +3899,14 @@ function SellerSettlementManagement() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
         <div>
           <h2 className="font-bold">내 정산 내역</h2>
-          <p className="mt-1 text-xs text-slate-500">구매확정된 내 상품의 정산 예정·완료 내역입니다.</p>
+          <p className="mt-1 text-xs text-slate-500">구매 확정된 주문부터 정산 대상이 돼요.</p>
         </div>
         <SettlementStatusSelect value={status} onChange={setStatus} />
       </div>
       {settlementsQuery.isPending && <div className="h-48 animate-pulse bg-slate-50" />}
-      {settlementsQuery.isError && <p className="p-10 text-center text-sm text-red-600">정산 목록을 불러오지 못했습니다.</p>}
+      {settlementsQuery.isError && <p className="p-10 text-center text-sm text-red-600">정산 목록을 불러오지 못했어요.</p>}
       {!settlementsQuery.isPending && !settlementsQuery.isError && settlements.length === 0 && (
-        <p className="p-10 text-center text-sm text-slate-500">조회할 정산 내역이 없습니다.</p>
+        <p className="p-10 text-center text-sm text-slate-500">조회할 정산 내역이 없어요.</p>
       )}
       {settlements.length > 0 && (
         <div className="overflow-x-auto">
@@ -3824,7 +3962,7 @@ function AdminSettlementManagement() {
     setSelectedSettlementIds((current) => {
       if (current.includes(settlementId)) return current.filter((id) => id !== settlementId)
       if (current.length >= 50) {
-        setMessage({ text: '정산 승인은 최대 50건까지 선택할 수 있습니다.', tone: 'warn' })
+        setMessage({ text: '정산 승인은 최대 50건까지 선택할 수 있어요.', tone: 'warn' })
         return current
       }
       return [...current, settlementId]
@@ -3837,7 +3975,7 @@ function AdminSettlementManagement() {
       return
     }
     setSelectedSettlementIds(selectableSettlements.slice(0, 50).map((settlement) => settlement.settlementId))
-    if (selectableSettlements.length > 50) setMessage({ text: '정산 승인은 최대 50건까지만 선택됩니다.', tone: 'warn' })
+    if (selectableSettlements.length > 50) setMessage({ text: '정산 승인은 최대 50건까지만 선택돼요.', tone: 'warn' })
   }
 
   function completeSelected() {
@@ -3848,19 +3986,19 @@ function AdminSettlementManagement() {
         setSelectedSettlementIds([])
         const { total, succeeded, failed } = summarizeCompletion(items)
         if (failed === 0) {
-          setMessage({ text: `선택한 ${total}건을 모두 완료 처리했습니다.`, tone: 'success' })
+          setMessage({ text: `선택한 ${total}건을 모두 완료 처리했어요.`, tone: 'success' })
           return
         }
         if (succeeded === 0) {
-          setMessage({ text: `선택한 ${total}건을 모두 처리하지 못했습니다.`, tone: 'warn' })
+          setMessage({ text: `선택한 ${total}건을 모두 처리하지 못했어요.`, tone: 'warn' })
           return
         }
         setMessage({
-          text: `선택한 ${total}건 중 ${succeeded}건을 완료했고 ${failed}건은 처리하지 못했습니다.`,
+          text: `선택한 ${total}건 중 ${succeeded}건을 완료했고 ${failed}건은 처리하지 못했어요.`,
           tone: 'warn',
         })
       },
-      onError: () => setMessage({ text: '정산 완료 처리에 실패했습니다.', tone: 'warn' }),
+      onError: () => setMessage({ text: '정산 완료 처리에 실패했어요.', tone: 'warn' }),
     })
   }
 
@@ -3869,7 +4007,7 @@ function AdminSettlementManagement() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
         <div>
           <h2 className="font-bold">전체 정산 운영</h2>
-          <p className="mt-1 text-xs text-slate-500">모든 판매자의 정산 상태와 금액을 조회합니다.</p>
+          <p className="mt-1 text-xs text-slate-500">모든 판매자의 정산 상태와 금액을 조회해요.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SettlementStatusSelect value={status} onChange={changeStatus} />
@@ -3880,7 +4018,7 @@ function AdminSettlementManagement() {
               onClick={completeSelected}
               className="rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {completeMutation.isPending ? '처리 중...' : `선택 정산 승인 (${selectedSettlementIds.length})`}
+              {completeMutation.isPending ? '처리 중' : `선택 정산 승인 (${selectedSettlementIds.length})`}
             </button>
           )}
         </div>
@@ -3895,9 +4033,9 @@ function AdminSettlementManagement() {
         </p>
       )}
       {settlementsQuery.isPending && <div className="h-48 animate-pulse bg-slate-50" />}
-      {settlementsQuery.isError && <p className="p-10 text-center text-sm text-red-600">전체 정산 목록을 불러오지 못했습니다.</p>}
+      {settlementsQuery.isError && <p className="p-10 text-center text-sm text-red-600">전체 정산 목록을 불러오지 못했어요.</p>}
       {!settlementsQuery.isPending && !settlementsQuery.isError && settlements.length === 0 && (
-        <p className="p-10 text-center text-sm text-slate-500">조회할 정산 내역이 없습니다.</p>
+        <p className="p-10 text-center text-sm text-slate-500">조회할 정산 내역이 없어요.</p>
       )}
       {settlements.length > 0 && (
         <div className="overflow-x-auto">
@@ -3991,21 +4129,20 @@ function SellerOrderManagement() {
       <div className="rounded-2xl border border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-5 py-4">
           <h2 className="font-bold">배송 작업 목록</h2>
-          <p className="mt-1 text-sm text-slate-500">상품 준비가 끝난 주문에 운송장 번호를 입력하고 배송을 시작하세요.</p>
+          <p className="mt-1 text-sm text-slate-500">운송장 번호를 넣고 배송을 시작하면 구매자 주문 화면에 바로 반영돼요.</p>
         </div>
         {deliveriesQuery.isPending ? (
           <SellerDeliverySkeleton />
         ) : deliveriesQuery.isError ? (
-          <div className="px-5 py-12 text-center text-sm text-red-700">배송 목록을 불러오지 못했습니다.</div>
+          <div className="px-5 py-12 text-center text-sm text-red-700">배송 목록을 불러오지 못했어요.</div>
         ) : deliveries.length === 0 ? (
-          <div className="px-5 py-12 text-center text-sm text-slate-500">처리할 배송이 없습니다.</div>
+          <div className="px-5 py-12 text-center text-sm text-slate-500">처리할 배송이 없어요.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500">
                 <tr>
-                  <th className="px-5 py-3">배송 ID</th>
-                  <th className="px-5 py-3">배송그룹 ID</th>
+                  <th className="px-5 py-3">배송</th>
                   <th className="px-5 py-3">상태</th>
                   <th className="px-5 py-3">운송장 번호</th>
                   <th className="px-5 py-3">관리</th>
@@ -4016,8 +4153,7 @@ function SellerOrderManagement() {
                   const isStarting = activeDeliveryId === delivery.deliveryId && startDeliveryMutation.isPending
                   return (
                     <tr key={delivery.deliveryId}>
-                      <td className="px-5 py-4 font-mono text-xs">{delivery.deliveryId}</td>
-                      <td className="px-5 py-4 font-mono text-xs">{delivery.deliveryGroupId}</td>
+                      <td className="px-5 py-4 font-mono text-xs">{shortId(delivery.deliveryId)}</td>
                       <td className="px-5 py-4">
                         <StatusBadge tone={deliveryStatusTone(delivery.status)}>
                           {deliveryStatusLabel(delivery.status)}
@@ -4027,7 +4163,7 @@ function SellerOrderManagement() {
                       <td className="px-5 py-4">
                         {delivery.status === 'PREPARING' ? (
                           <form
-                            className="flex min-w-[280px] gap-2"
+                            className="flex min-w-[240px] gap-2"
                             onSubmit={(event) => {
                               event.preventDefault()
                               startDelivery(delivery)
@@ -4043,18 +4179,20 @@ function SellerOrderManagement() {
                                 }))
                               }
                               className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                              aria-label="운송장 번호"
+                              inputMode="numeric"
                               placeholder="운송장 번호"
                             />
                             <button
                               type="submit"
                               disabled={isStarting}
-                              className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:bg-slate-300"
+                              className="whitespace-nowrap rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white disabled:bg-slate-300"
                             >
                               {isStarting ? '처리 중' : '배송 시작'}
                             </button>
                           </form>
                         ) : (
-                          <span className="text-slate-400">처리 완료</span>
+                          <span className="whitespace-nowrap text-xs text-slate-400">{delivery.status === 'SHIPPED' ? '도착하면 자동 완료' : '끝남'}</span>
                         )}
                       </td>
                     </tr>
@@ -4067,7 +4205,7 @@ function SellerOrderManagement() {
       </div>
       {startDeliveryMutation.isError && (
         <p className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          배송 시작에 실패했습니다. 운송장 번호와 배송 상태를 확인해주세요.
+          배송 시작에 실패했어요. 운송장 번호와 배송 상태를 확인해 주세요.
         </p>
       )}
     </section>
@@ -4079,7 +4217,9 @@ function SellerRefundManagement() {
   const approveMutation = useApproveRefunds()
   const rejectMutation = useRejectRefund()
   const [selectedRefundIds, setSelectedRefundIds] = useState<string[]>([])
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [rejectingId, setRejectingId] = useState<string | null>(null)
+  const [rejectionReason, setRejectionReason] = useState('')
   const refunds = refundsQuery.data?.content ?? []
   const allSelected = refunds.length > 0 && selectedRefundIds.length === refunds.length
   const mutationPending = approveMutation.isPending || rejectMutation.isPending
@@ -4091,14 +4231,16 @@ function SellerRefundManagement() {
   }
 
   function rejectOne(refund: Refund) {
-    const rejectionReason = window.prompt('거절 사유를 입력해주세요.')?.trim()
-    if (!rejectionReason) return
-    rejectMutation.mutate({ refundId: refund.refundId, rejectionReason }, {
+    const reason = rejectionReason.trim()
+    if (!reason) return
+    rejectMutation.mutate({ refundId: refund.refundId, rejectionReason: reason }, {
       onSuccess: () => {
         setSelectedRefundIds((current) => current.filter((id) => id !== refund.refundId))
-        setMessage('환불 요청을 거절했습니다.')
+        setRejectingId(null)
+        setRejectionReason('')
+        setMessage({ type: 'success', text: '환불 요청을 거절했어요. 구매자 주문 화면에 사유가 보여요.' })
       },
-      onError: () => setMessage('환불 거절에 실패했습니다. 요청 상태를 확인해주세요.'),
+      onError: (error) => setMessage({ type: 'error', text: errorMessage(error, '거절하지 못했어요. 요청 상태를 확인해 주세요.') }),
     })
   }
 
@@ -4107,16 +4249,16 @@ function SellerRefundManagement() {
     approveMutation.mutate(selectedRefundIds, {
       onSuccess: () => {
         setSelectedRefundIds([])
-        setMessage('선택한 환불 요청을 승인했습니다.')
+        setMessage({ type: 'success', text: '선택한 환불 요청을 승인했어요.' })
       },
-      onError: () => setMessage('환불 승인에 실패했습니다. 요청 상태를 확인해주세요.'),
+      onError: (error) => setMessage({ type: 'error', text: errorMessage(error, '승인하지 못했어요. 요청 상태를 확인해 주세요.') }),
     })
   }
 
   function approveOne(refundId: string) {
     approveMutation.mutate([refundId], {
-      onSuccess: () => setMessage('환불 요청을 승인했습니다.'),
-      onError: () => setMessage('환불 승인에 실패했습니다. 요청 상태를 확인해주세요.'),
+      onSuccess: () => setMessage({ type: 'success', text: '환불 요청을 승인했어요.' }),
+      onError: (error) => setMessage({ type: 'error', text: errorMessage(error, '승인하지 못했어요. 요청 상태를 확인해 주세요.') }),
     })
   }
 
@@ -4125,24 +4267,23 @@ function SellerRefundManagement() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
         <div>
           <h2 className="font-bold">환불 요청 목록</h2>
-          <p className="mt-1 text-sm text-slate-500">내 상품에 접수된 환불 요청을 승인하거나 거절합니다.</p>
+          <p className="mt-1 text-sm text-slate-500">배송 완료 후 7일 안에 들어온 요청이에요. 거절하면 사유를 남겨야 해요.</p>
         </div>
         <button type="button" disabled={selectedRefundIds.length === 0 || mutationPending} onClick={approveSelected} className="rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">
-          {approveMutation.isPending ? '승인 중...' : `선택 환불 전체 승인 (${selectedRefundIds.length})`}
+          {approveMutation.isPending ? '승인하는 중' : `선택한 ${selectedRefundIds.length}건 승인`}
         </button>
       </div>
-      {message && <p className="border-b border-slate-100 bg-emerald-50 px-5 py-3 text-sm text-emerald-700">{message}</p>}
+      {message && <p role={message.type === 'error' ? 'alert' : 'status'} className={`border-b border-slate-100 px-5 py-3 text-sm ${message.type === 'error' ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{message.text}</p>}
       {refundsQuery.isPending && <div className="h-48 animate-pulse bg-slate-50" />}
-      {refundsQuery.isError && <p className="px-5 py-12 text-center text-sm text-red-600">환불 요청 목록을 불러오지 못했습니다.</p>}
-      {!refundsQuery.isPending && !refundsQuery.isError && refunds.length === 0 && <p className="px-5 py-12 text-center text-sm text-slate-500">접수된 환불 요청이 없습니다.</p>}
+      {refundsQuery.isError && <p className="px-5 py-12 text-center text-sm text-red-600">환불 요청 목록을 불러오지 못했어요.</p>}
+      {!refundsQuery.isPending && !refundsQuery.isError && refunds.length === 0 && <p className="px-5 py-12 text-center text-sm text-slate-500">접수된 환불 요청이 없어요.</p>}
       {refunds.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500">
               <tr>
                 <th className="w-12 px-5 py-3"><input type="checkbox" checked={allSelected} onChange={() => setSelectedRefundIds(allSelected ? [] : refunds.map((refund) => refund.refundId))} disabled={mutationPending} aria-label="환불 요청 전체 선택" /></th>
-                <th className="px-5 py-3">환불 ID</th>
-                <th className="px-5 py-3">주문상품 ID</th>
+                <th className="px-5 py-3">주문 상품</th>
                 <th className="px-5 py-3">환불 금액</th>
                 <th className="px-5 py-3">사유</th>
                 <th className="px-5 py-3">요청일</th>
@@ -4152,17 +4293,26 @@ function SellerRefundManagement() {
             <tbody className="divide-y divide-slate-100">
               {refunds.map((refund) => (
                 <tr key={refund.refundId}>
-                  <td className="px-5 py-4"><input type="checkbox" checked={selectedRefundIds.includes(refund.refundId)} onChange={() => toggleRefund(refund.refundId)} disabled={mutationPending} aria-label={`${refund.refundId} 선택`} /></td>
-                  <td className="px-5 py-4 font-mono text-xs">{refund.refundId}</td>
-                  <td className="px-5 py-4 font-mono text-xs">{refund.orderItemId}</td>
+                  <td className="px-5 py-4"><input type="checkbox" checked={selectedRefundIds.includes(refund.refundId)} onChange={() => toggleRefund(refund.refundId)} disabled={mutationPending} aria-label={`${money(refund.refundAmount)} 환불 요청 선택`} /></td>
+                  <td className="px-5 py-4 font-mono text-xs">{shortId(refund.orderItemId)}</td>
                   <td className="px-5 py-4 font-bold">{money(refund.refundAmount)}</td>
                   <td className="max-w-xs px-5 py-4 text-slate-600">{refund.reason}</td>
                   <td className="px-5 py-4 text-xs text-slate-500">{new Date(refund.requestedAt).toLocaleString('ko-KR')}</td>
                   <td className="px-5 py-4">
-                    <div className="flex gap-2">
-                      <button type="button" disabled={mutationPending} onClick={() => approveOne(refund.refundId)} className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40">승인</button>
-                      <button type="button" disabled={mutationPending} onClick={() => rejectOne(refund)} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 disabled:cursor-not-allowed disabled:opacity-40">거절</button>
-                    </div>
+                    {rejectingId === refund.refundId ? (
+                      <form className="flex min-w-[260px] flex-col gap-2" onSubmit={(event) => { event.preventDefault(); rejectOne(refund) }}>
+                        <textarea required autoFocus maxLength={500} value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} aria-label="거절 사유" placeholder="거절 사유 (구매자에게 보여요)" className="min-h-16 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                        <div className="flex gap-2">
+                          <button disabled={mutationPending || !rejectionReason.trim()} className="whitespace-nowrap rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40">{rejectMutation.isPending ? '거절하는 중' : '거절하기'}</button>
+                          <button type="button" onClick={() => { setRejectingId(null); setRejectionReason('') }} className="whitespace-nowrap rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600">취소</button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex gap-2">
+                        <button type="button" disabled={mutationPending} onClick={() => approveOne(refund.refundId)} className="whitespace-nowrap rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40">승인</button>
+                        <button type="button" disabled={mutationPending} onClick={() => { setRejectingId(refund.refundId); setRejectionReason('') }} className="whitespace-nowrap rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 disabled:cursor-not-allowed disabled:opacity-40">거절</button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -4176,7 +4326,7 @@ function SellerRefundManagement() {
 
 function SellerDeliverySkeleton() {
   return (
-    <div className="space-y-3 p-5" aria-label="배송 목록을 불러오는 중입니다.">
+    <div className="space-y-3 p-5" aria-label="배송 목록을 불러오는 중이에요.">
       {Array.from({ length: 4 }, (_, index) => (
         <div key={index} className="h-14 animate-pulse rounded-xl bg-slate-100" />
       ))}
@@ -4234,7 +4384,7 @@ function AdminSellerApplications() {
           <div>
             <h2 className="font-bold text-slate-950">판매자 신청 목록</h2>
             <p className="mt-1 text-sm text-slate-500">
-              신청 정보를 확인하고 판매자 입점을 승인하거나 반려할 수 있습니다.
+              신청 정보를 확인하고 판매자 입점을 승인하거나 반려할 수 있어요.
             </p>
           </div>
           <form
@@ -4271,13 +4421,13 @@ function AdminSellerApplications() {
 
       {applicationsQuery.isError && (
         <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
-          판매자 신청 목록을 불러오지 못했습니다. 관리자 로그인 상태와 백엔드 연결을 확인해주세요.
+          판매자 신청 목록을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.
         </div>
       )}
 
       {!applicationsQuery.isPending && !applicationsQuery.isError && applications.length === 0 && (
         <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          {submittedKeyword ? '검색 결과가 없습니다.' : '판매자 신청이 없습니다.'}
+          {submittedKeyword ? '검색 결과가 없어요.' : '판매자 신청이 없어요.'}
         </div>
       )}
 
@@ -4332,7 +4482,7 @@ function AdminSellerApplications() {
                   value={rejectReason}
                   onChange={(event) => setRejectReason(event.target.value)}
                   className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-red-400"
-                  placeholder="반려 사유를 입력해주세요."
+                  placeholder="반려 사유를 입력해 주세요."
                 />
                 <button
                   type="button"
@@ -4375,7 +4525,43 @@ function AdminSellerApplications() {
   )
 }
 
+function AdminAccessPage({ section = 'dashboard' }: { section?: string }) {
+  const { isAuthenticated, role } = useAuthState()
+  if (role === 'ADMIN') return <DashboardPage role="admin" section={section} />
+  return (
+    <PublicLayout>
+      <main className="mx-auto max-w-xl px-5 py-20 text-center sm:px-8">
+        <Icon name="shield" className="mx-auto h-10 w-10 text-slate-400" />
+        <h1 className="mt-5 text-3xl font-black">관리자만 볼 수 있어요</h1>
+        <p className="mt-3 text-sm text-slate-500">
+          {isAuthenticated ? '지금 계정에는 관리자 권한이 없어요.' : '관리자 계정으로 로그인해 주세요.'}
+        </p>
+        <Link to="/admin/login" className="mt-8 inline-block rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white">
+          관리자 로그인
+        </Link>
+      </main>
+    </PublicLayout>
+  )
+}
+
+function NotFoundPage() {
+  return (
+    <PublicLayout>
+      <main className="mx-auto max-w-xl px-5 py-24 text-center sm:px-8">
+        <p className="text-sm font-bold text-emerald-700">404</p>
+        <h1 className="mt-3 text-3xl font-black">없는 페이지예요</h1>
+        <p className="mt-3 text-sm text-slate-500">주소가 바뀌었거나 삭제된 페이지일 수 있어요.</p>
+        <div className="mt-8 flex justify-center gap-3">
+          <Link to="/" className="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white">홈으로</Link>
+          <Link to="/time-deals" className="rounded-xl bg-slate-100 px-5 py-3 text-sm font-bold text-slate-700">타임딜 보기</Link>
+        </div>
+      </main>
+    </PublicLayout>
+  )
+}
+
 function App() {
+
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />
@@ -4388,7 +4574,6 @@ function App() {
       <Route path="/payment/fail" element={<PaymentFailPage />} />
       <Route path="/payments/success" element={<PaymentSuccessPage />} />
       <Route path="/payments/fail" element={<PaymentFailPage />} />
-      <Route path="/cart" element={<CartPage />} />
       <Route path="/orders" element={<OrdersPage />} />
       <Route path="/orders/:orderId" element={<OrderDetailPage />} />
       <Route path="/me" element={<MyPage />} />
@@ -4409,19 +4594,19 @@ function App() {
         path="/seller/settlements"
         element={<SellerAccessPage section="settlements" />}
       />
-      <Route path="/admin" element={<DashboardPage role="admin" />} />
-      <Route path="/admin/sellers" element={<DashboardPage role="admin" section="sellers" />} />
+      <Route path="/admin" element={<AdminAccessPage />} />
+      <Route path="/admin/sellers" element={<AdminAccessPage section="sellers" />} />
       <Route
         path="/admin/products"
-        element={<DashboardPage role="admin" section="admin-products" />}
+        element={<AdminAccessPage section="admin-products" />}
       />
-      <Route path="/admin/orders" element={<DashboardPage role="admin" section="admin-orders" />} />
-      <Route path="/admin/stocks" element={<DashboardPage role="admin" section="admin-stocks" />} />
+      <Route path="/admin/orders" element={<AdminAccessPage section="admin-orders" />} />
+      <Route path="/admin/stocks" element={<AdminAccessPage section="admin-stocks" />} />
       <Route
         path="/admin/settlements"
-        element={<DashboardPage role="admin" section="settlements" />}
+        element={<AdminAccessPage section="settlements" />}
       />
-      <Route path="*" element={<HomePage />} />
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   )
 }
