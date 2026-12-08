@@ -3,9 +3,11 @@
 산지 신선식품을 정해진 시간과 수량만큼 할인해서 파는 타임딜 서비스, 파릇의 웹 화면입니다.
 
 - 데모: https://parut.vercel.app
-- 시연 영상: [docs/demo/parut-demo.mp4](./docs/demo/parut-demo.mp4)
+- 전체 시연 영상(49초): [docs/demo/parut-demo.mp4](./docs/demo/parut-demo.mp4)
 
-[![파릇 시연 영상](./docs/demo/parut-demo-poster.jpg)](./docs/demo/parut-demo.mp4)
+[![파릇 시연 하이라이트](./docs/demo/parut-demo.gif)](./docs/demo/parut-demo.mp4)
+
+주문과 결제, 판매자 배송 시작, 관리자 정산 승인 장면입니다. 누르면 전체 영상이 열립니다.
 
 ## 데모 모드
 
@@ -60,7 +62,7 @@ VITE_API_BASE_URL=http://localhost:8080
 
 ## 배포
 
-Vercel에 연결되어 있고, `demo-mode` 브랜치에 푸시하면 https://parut.vercel.app 에 자동으로 배포됩니다. 주소로 바로 들어와도 열리도록 `vercel.json`에서 모든 경로를 `index.html`로 보냅니다.
+Vercel에 연결되어 있고, `main` 브랜치에 푸시하면 https://parut.vercel.app 에 자동으로 배포됩니다. 주소로 바로 들어와도 열리도록 `vercel.json`에서 모든 경로를 `index.html`로 보냅니다.
 
 ## 구조
 
