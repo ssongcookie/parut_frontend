@@ -225,7 +225,7 @@ function useRemainingTime(endAt?: string) {
 
 function timeDealCountdownLabel(scheduled: boolean, countdown: { text: string | null; done: boolean }) {
   if (!countdown.text) return null
-  if (countdown.done) return scheduled ? '오픈됨' : '종료됨'
+  if (countdown.done) return scheduled ? '지금 오픈' : '판매 종료'
   return scheduled ? `${countdown.text} 후 오픈` : `${countdown.text} 남음`
 }
 
@@ -417,12 +417,12 @@ function TimeDealSubscribeButton({
     >
       {unavailable && (
         <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-slate-100 text-slate-500">
-          오픈 15분 전이라 알림 신청 마감
+          오픈 15분 전이라 알림 신청이 끝났어요
         </span>
       )}
       <span className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
         <Icon name="bell" className="h-4 w-4" />
-        {isPending ? '처리 중' : isAuthenticated && statusQuery.isPending ? '확인 중' : subscribed ? '알림 신청됨, 누르면 해제' : '오픈 알림 받기'}
+        {isPending ? '처리 중' : isAuthenticated && statusQuery.isPending ? '확인 중' : subscribed ? '알림 신청 중, 누르면 해제' : '오픈 알림 받기'}
       </span>
     </button>
   )
@@ -551,7 +551,7 @@ function DemoBar() {
           <p>백엔드 규칙(주문 상태, 재고, 환불 기한, 정산)을 그대로 따르고, 데이터만 예시예요. 결제는 실제로 청구되지 않아요.</p>
           <ol className="mt-2 list-decimal space-y-0.5 pl-5">
             <li>구매자: 진행 중 타임딜을 주문하고 결제</li>
-            <li>판매자: 주문·배송에서 운송장을 넣어 발송 처리 (20초 뒤 배송 완료)</li>
+            <li>판매자: 주문, 배송에서 운송장을 넣어 발송 처리 (20초 뒤 배송 완료)</li>
             <li>구매자: 주문 상세에서 구매확정 또는 환불 요청</li>
             <li>관리자: 정산 대기 건 승인, 판매자 입점 승인</li>
           </ol>
@@ -2458,7 +2458,7 @@ function MyPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="font-bold">{address.addressName || '배송지'}</p>
-                      <p className="mt-1 text-sm text-slate-600">{address.recipientName} · {address.recipientPhone}</p>
+                      <p className="mt-1 text-sm text-slate-600">{address.recipientName}, {address.recipientPhone}</p>
                       <p className="mt-1 text-sm text-slate-500">({address.zipCode}) {address.addressBase} {address.addressDetail}</p>
                     </div>
                     {address.defaultAddress && <StatusBadge tone="green">기본 배송지</StatusBadge>}
@@ -2871,7 +2871,7 @@ function categoryLabel(category: string) {
 }
 
 function stockStatusLabel(status: string) {
-  return ({ AVAILABLE: '판매 가능', SOLD_OUT: '품절', OUT_OF_STOCK: '품절', LOW_STOCK: '얼마 안 남음' } as Record<string, string>)[status] ?? status
+  return ({ AVAILABLE: '판매 가능', SOLD_OUT: '품절', OUT_OF_STOCK: '품절', LOW_STOCK: '마감 임박' } as Record<string, string>)[status] ?? status
 }
 
 function productStatusLabel(status: ProductStatus) {
@@ -2883,7 +2883,7 @@ function productStatusLabel(status: ProductStatus) {
         ? '품절'
         : status === 'SUSPENDED'
           ? '판매 중지'
-          : '삭제됨'
+          : '삭제'
 }
 
 function SellerFormField({
@@ -3115,7 +3115,7 @@ function SellerProductManagement() {
             {sellerProductCategories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </SellerFormField>
-          <SellerFormField label="외관 유형" hint="못난이 상품 여부를 구분합니다">
+          <SellerFormField label="외관 유형" hint="못난이 상품 여부를 구분해요">
             <select value={form.appearanceType} onChange={(event) => updateForm('appearanceType', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
             <option value="NORMAL">일반 외관</option>
             <option value="UGLY">못난이 상품</option>
@@ -3255,7 +3255,7 @@ function SellerStockManagement() {
       {stocksQuery.isPending && <div className="mt-4 h-48 animate-pulse rounded-2xl bg-slate-200" />}
       {stocksQuery.isError && <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">재고 목록을 불러오지 못했어요.</div>}
       {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">관리할 재고가 없어요.</div>}
-      {stocks.length > 0 && <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품 ID</th><th className="px-5 py-3">총 재고</th><th className="px-5 py-3">판매 가능</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{stocks.map((stock) => <tr key={stock.stockId}><td className="px-5 py-4 font-mono text-xs">{stock.productId}</td><td className="px-5 py-4">{stock.totalQuantity}개</td><td className="px-5 py-4">{stock.availableQuantity}개</td><td className="px-5 py-4"><StatusBadge tone={stock.status === 'AVAILABLE' ? 'green' : 'orange'}>{stockStatusLabel(stock.status)}</StatusBadge></td><td className="px-5 py-4">{editingId === stock.productId ? <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setStockMessage(null); mutations.updateStock.mutate({ productId: stock.productId, totalQuantity: Number(quantity) }, { onSuccess: () => { setEditingId(null); setStockMessage({ type: 'success', text: '일반 상품 재고가 수정했어요.' }) }, onError: (error) => setStockMessage({ type: 'error', text: sellerActionErrorMessage(error, '일반 상품 재고 수정에 실패했어요. 판매 가능 수량과 상품 상태를 확인해 주세요.') }) }) }}><input required type="number" min="0" value={quantity} onChange={(event) => setQuantity(event.target.value)} className="w-24 rounded-lg border border-slate-200 px-2 py-1.5 text-sm" /><button className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white">저장</button></form> : <button type="button" onClick={() => { setEditingId(stock.productId); setQuantity(String(stock.totalQuantity)); setStockMessage(null) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">수량 수정</button>}</td></tr>)}</tbody></table></div>}
+      {stocks.length > 0 && <div className="mt-4 overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[620px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품 ID</th><th className="px-5 py-3">총 재고</th><th className="px-5 py-3">판매 가능</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{stocks.map((stock) => <tr key={stock.stockId}><td className="px-5 py-4 font-mono text-xs">{stock.productId}</td><td className="px-5 py-4">{stock.totalQuantity}개</td><td className="px-5 py-4">{stock.availableQuantity}개</td><td className="px-5 py-4"><StatusBadge tone={stock.status === 'AVAILABLE' ? 'green' : 'orange'}>{stockStatusLabel(stock.status)}</StatusBadge></td><td className="px-5 py-4">{editingId === stock.productId ? <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setStockMessage(null); mutations.updateStock.mutate({ productId: stock.productId, totalQuantity: Number(quantity) }, { onSuccess: () => { setEditingId(null); setStockMessage({ type: 'success', text: '일반 상품 재고를 수정했어요.' }) }, onError: (error) => setStockMessage({ type: 'error', text: sellerActionErrorMessage(error, '일반 상품 재고 수정에 실패했어요. 판매 가능 수량과 상품 상태를 확인해 주세요.') }) }) }}><input required type="number" min="0" value={quantity} onChange={(event) => setQuantity(event.target.value)} className="w-24 rounded-lg border border-slate-200 px-2 py-1.5 text-sm" /><button className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white">저장</button></form> : <button type="button" onClick={() => { setEditingId(stock.productId); setQuantity(String(stock.totalQuantity)); setStockMessage(null) }} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">수량 수정</button>}</td></tr>)}</tbody></table></div>}
     </section>
   )
 }
@@ -3355,7 +3355,7 @@ function SellerTimeDealManagement() {
       {timeDealsQuery.isPending && <div className="h-40 animate-pulse rounded-2xl bg-slate-200" />}
       {timeDealsQuery.isError && <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">내 타임딜 목록을 불러오지 못했어요.</div>}
       {!timeDealsQuery.isPending && !timeDealsQuery.isError && timeDeals.length === 0 && <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">아직 등록한 타임딜이 없어요. 오른쪽 위 타임딜 등록으로 시작해 보세요.</div>}
-      {timeDeals.length > 0 && <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[980px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품명</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">가격</th><th className="px-5 py-3">재고</th><th className="px-5 py-3">판매 기간</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{timeDeals.map((deal) => <Fragment key={deal.timeDealId}><tr><td className="px-5 py-4 font-semibold"><div className="flex items-center gap-3"><div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-orange-50">{deal.imageUrl ? <img src={deal.imageUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-orange-300" aria-label="이미지 없음"><Icon name="leaf" /></div>}</div><div className="min-w-0"><p className="truncate">{deal.name}</p><div className="mt-1 font-mono text-[10px] text-slate-400">{deal.timeDealId}</div></div></div></td><td className="px-5 py-4"><StatusBadge tone={deal.status === 'ACTIVE' ? 'green' : deal.status === 'STOPPED' ? 'red' : 'orange'}>{timeDealStatusLabel(deal.status)}</StatusBadge></td><td className="px-5 py-4">{deal.dealPrice.toLocaleString('ko-KR')}원<div className="text-xs text-slate-400">할인율 {deal.discountRate}%</div></td><td className="px-5 py-4">{deal.stock.availableQuantity}개<div className="text-xs text-slate-400">예약 {deal.stock.reservedQuantity} · 판매 {deal.stock.soldQuantity}</div></td><td className="px-5 py-4 text-xs">{new Date(deal.startAt).toLocaleString('ko-KR')}<br />~ {new Date(deal.endAt).toLocaleString('ko-KR')}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-2">{deal.status === 'SCHEDULED' && <><button type="button" onClick={() => setEditingId(editingId === deal.timeDealId ? null : deal.timeDealId)} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold">수정</button><label className="cursor-pointer whitespace-nowrap rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 focus-within:ring-2 focus-within:ring-emerald-400">{mutations.uploadTimeDealImage.isPending && mutations.uploadTimeDealImage.variables?.timeDealId === deal.timeDealId ? '올리는 중' : '이미지 등록'}<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (file) mutations.uploadTimeDealImage.mutate({ timeDealId: deal.timeDealId, file }); event.target.value = '' }} /></label></>}{deal.status === 'ACTIVE' && <button type="button" onClick={() => mutations.stopTimeDeal.mutate(deal.timeDealId)} className="rounded-lg bg-orange-100 px-3 py-2 text-xs font-bold text-orange-700">중지</button>}{deal.status === 'SCHEDULED' && <button type="button" onClick={() => { if (window.confirm('이 타임딜을 삭제할까요?')) mutations.deleteTimeDeal.mutate(deal.timeDealId) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">삭제</button>}</div></td></tr></Fragment>)}</tbody></table></div>}
+      {timeDeals.length > 0 && <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white"><table className="w-full min-w-[980px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품명</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">가격</th><th className="px-5 py-3">재고</th><th className="px-5 py-3">판매 기간</th><th className="px-5 py-3">관리</th></tr></thead><tbody className="divide-y divide-slate-100">{timeDeals.map((deal) => <Fragment key={deal.timeDealId}><tr><td className="px-5 py-4 font-semibold"><div className="flex items-center gap-3"><div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-orange-50">{deal.imageUrl ? <img src={deal.imageUrl} alt="" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-orange-300" aria-label="이미지 없음"><Icon name="leaf" /></div>}</div><div className="min-w-0"><p className="truncate">{deal.name}</p><div className="mt-1 font-mono text-[10px] text-slate-400">{deal.timeDealId}</div></div></div></td><td className="px-5 py-4"><StatusBadge tone={deal.status === 'ACTIVE' ? 'green' : deal.status === 'STOPPED' ? 'red' : 'orange'}>{timeDealStatusLabel(deal.status)}</StatusBadge></td><td className="px-5 py-4">{deal.dealPrice.toLocaleString('ko-KR')}원<div className="text-xs text-slate-400">할인율 {deal.discountRate}%</div></td><td className="px-5 py-4">{deal.stock.availableQuantity}개<div className="text-xs text-slate-400">예약 {deal.stock.reservedQuantity}, 판매 {deal.stock.soldQuantity}</div></td><td className="px-5 py-4 text-xs">{new Date(deal.startAt).toLocaleString('ko-KR')}<br />~ {new Date(deal.endAt).toLocaleString('ko-KR')}</td><td className="px-5 py-4"><div className="flex flex-wrap gap-2">{deal.status === 'SCHEDULED' && <><button type="button" onClick={() => setEditingId(editingId === deal.timeDealId ? null : deal.timeDealId)} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold">수정</button><label className="cursor-pointer whitespace-nowrap rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 focus-within:ring-2 focus-within:ring-emerald-400">{mutations.uploadTimeDealImage.isPending && mutations.uploadTimeDealImage.variables?.timeDealId === deal.timeDealId ? '올리는 중' : '이미지 등록'}<input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { const file = event.target.files?.[0]; if (file) mutations.uploadTimeDealImage.mutate({ timeDealId: deal.timeDealId, file }); event.target.value = '' }} /></label></>}{deal.status === 'ACTIVE' && <button type="button" onClick={() => mutations.stopTimeDeal.mutate(deal.timeDealId)} className="rounded-lg bg-orange-100 px-3 py-2 text-xs font-bold text-orange-700">중지</button>}{deal.status === 'SCHEDULED' && <button type="button" onClick={() => { if (window.confirm('이 타임딜을 삭제할까요?')) mutations.deleteTimeDeal.mutate(deal.timeDealId) }} className="rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-700">삭제</button>}</div></td></tr></Fragment>)}</tbody></table></div>}
       {showCreate && <form className="grid gap-3 rounded-2xl border border-orange-100 bg-orange-50 p-5 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); mutations.createTimeDealWithImage.mutate({ input: { name: form.name, description: form.description, productGrade: form.productGrade, origin: form.origin, harvestedDate: form.harvestedDate, originalPrice: Number(form.originalPrice), discountRate: Number(form.discountRate), startAt: new Date(form.startAt).toISOString(), endAt: new Date(form.endAt).toISOString(), maxPurchaseQuantity: Number(form.maxPurchaseQuantity), initialQuantity: Number(form.initialQuantity), lowStockThreshold: Number(form.lowStockThreshold) }, file: imageFile ?? undefined }, { onSuccess: (result) => { setSuccessMessage(`타임딜을 만들었어요.${imageFile ? ' 이미지도 올렸어요.' : ''} (${result.timeDealId.slice(-8)})`); setImageFile(null); setForm((current) => ({ ...current, name: '', description: '', originalPrice: '', initialQuantity: '' })); setShowCreate(false) } }) }}>
         <div className="sm:col-span-2"><h3 className="font-bold text-slate-950">타임딜 등록</h3><p className="mt-1 text-xs text-slate-500">일반 상품과 따로 관리하는 타임딜이에요. 일반 상품을 타임딜로 바꾸려면 상품 관리의 타임딜 전환을 쓰세요.</p></div>
         <SellerFormField label="타임딜 상품명"><input required value={form.name} onChange={(event) => update('name', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="원산지"><input required value={form.origin} onChange={(event) => update('origin', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="타임딜 설명"><textarea value={form.description} onChange={(event) => update('description', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="상품 품질"><select value={form.productGrade} onChange={(event) => update('productGrade', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"><option value="NORMAL">일반 품질</option><option value="UGLY">못난이 상품</option></select></SellerFormField><SellerFormField label="수확일"><input required type="date" value={form.harvestedDate} onChange={(event) => update('harvestedDate', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="정가"><input required type="number" min="0" value={form.originalPrice} onChange={(event) => update('originalPrice', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="할인율"><input required type="number" min="0" step="0.1" value={form.discountRate} onChange={(event) => update('discountRate', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="초기 타임딜 재고"><input required type="number" min="1" value={form.initialQuantity} onChange={(event) => update('initialQuantity', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="최대 구매 수량"><input required type="number" min="1" value={form.maxPurchaseQuantity} onChange={(event) => update('maxPurchaseQuantity', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="재고 부족 기준"><input required type="number" min="0" value={form.lowStockThreshold} onChange={(event) => update('lowStockThreshold', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="판매 시작 일시"><input required type="datetime-local" value={form.startAt} onChange={(event) => update('startAt', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="판매 종료 일시"><input required type="datetime-local" value={form.endAt} onChange={(event) => update('endAt', event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" /></SellerFormField><SellerFormField label="대표 이미지"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setImageFile(event.target.files?.[0] ?? null)} className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" /></SellerFormField>
@@ -3453,7 +3453,7 @@ function SellerTimeDealStockManagement() {
       <div className="rounded-2xl border border-slate-200 bg-white">
         <div className="border-b border-slate-100 px-5 py-4">
           <h3 className="font-bold text-slate-950">타임딜별 재고 현황</h3>
-          <p className="mt-1 text-xs text-slate-500">판매 가능·예약·판매 완료 수량을 타임딜 단위로 관리해요.</p>
+          <p className="mt-1 text-xs text-slate-500">판매 가능, 예약, 판매 완료 수량을 타임딜 단위로 관리해요.</p>
         </div>
         {stocksQuery.isPending && <div className="p-10 text-center text-sm text-slate-500">재고를 불러오는 중이에요.</div>}
         {stocksQuery.isError && <div className="p-10 text-center text-sm text-red-600">타임딜 재고를 불러오지 못했어요.</div>}
@@ -3627,7 +3627,7 @@ function AdminProductManagement() {
         {products.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품</th><th className="px-5 py-3">카테고리</th><th className="px-5 py-3">판매가</th><th className="px-5 py-3">상품 ID</th></tr></thead><tbody className="divide-y divide-slate-100">{products.map((product) => <tr key={product.productId}><td className="px-5 py-4 font-semibold">{product.name}</td><td className="px-5 py-4 text-slate-500">{categoryLabel(product.category)}</td><td className="px-5 py-4">{money(product.price)}</td><td className="px-5 py-4 font-mono text-xs">{product.productId}</td></tr>)}</tbody></table></div>}
       </div>
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-bold">타임딜 상품</h2><p className="mt-1 text-sm text-slate-500">활성·예약된 타임딜을 별도 영역에서 조회해요.</p></div>
+        <div className="border-b border-slate-100 px-5 py-4"><h2 className="font-bold">타임딜 상품</h2><p className="mt-1 text-sm text-slate-500">진행 중이거나 오픈 예정인 타임딜을 따로 모아 볼 수 있어요.</p></div>
         {activeTimeDealsQuery.isPending || scheduledTimeDealsQuery.isPending ? <div className="h-40 animate-pulse bg-slate-50" /> : activeTimeDealsQuery.isError || scheduledTimeDealsQuery.isError ? <p className="p-10 text-center text-sm text-red-600">타임딜 상품을 불러오지 못했어요.</p> : timeDeals.length === 0 ? <p className="p-10 text-center text-sm text-slate-500">조회되는 타임딜 상품이 없어요.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-5 py-3">상품</th><th className="px-5 py-3">상태</th><th className="px-5 py-3">판매가</th><th className="px-5 py-3">판매 가능</th><th className="px-5 py-3">판매 기간</th></tr></thead><tbody className="divide-y divide-slate-100">{timeDeals.map((deal) => <tr key={deal.timeDealId}><td className="px-5 py-4 font-semibold">{deal.name}</td><td className="px-5 py-4"><StatusBadge tone={deal.status === 'ACTIVE' ? 'green' : 'orange'}>{timeDealStatusLabel(deal.status)}</StatusBadge></td><td className="px-5 py-4">{money(deal.dealPrice)}</td><td className="px-5 py-4">{deal.stock.availableQuantity}개</td><td className="px-5 py-4 text-xs text-slate-500">{new Date(deal.startAt).toLocaleString('ko-KR')}<br />~ {new Date(deal.endAt).toLocaleString('ko-KR')}</td></tr>)}</tbody></table></div>}
       </div>
     </section>
@@ -3643,7 +3643,7 @@ function formatDateTime(value: string | null | undefined) {
 }
 
 function refundStatusLabel(status: Refund['status']) {
-  return { REQUESTED: '요청됨', APPROVED: '승인', REJECTED: '거절', CANCELED: '요청 취소' }[status]
+  return { REQUESTED: '환불 요청', APPROVED: '승인', REJECTED: '거절', CANCELED: '요청 취소' }[status]
 }
 
 function refundStatusTone(status: Refund['status']): 'orange' | 'green' | 'red' | 'slate' {
@@ -3662,7 +3662,7 @@ function AdminOrderRefundManagement() {
   return (
     <section className="mt-8 space-y-5">
       <p className="rounded-xl bg-white px-4 py-3 text-sm text-slate-500 ring-1 ring-slate-200">
-        배송 시작과 환불 승인, 거절은 판매자가 해요. 관리자는 전체 흐름을 조회해요.
+        배송 시작과 환불 승인, 거절은 판매자가 해요. 관리자는 전체 흐름을 볼 수 있어요.
       </p>
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
@@ -3701,7 +3701,7 @@ function AdminOrderRefundManagement() {
             <p className="mt-1 text-xs text-slate-500">{refundsQuery.data ? `${refundsQuery.data.pageInfo.totalElements}건` : ' '}</p>
           </div>
           <select aria-label="환불 상태" value={refundStatus} onChange={(event) => setRefundStatus(event.target.value as Refund['status'] | '')} className={selectClass}>
-            <option value="">전체</option><option value="REQUESTED">요청됨</option><option value="APPROVED">승인</option><option value="REJECTED">거절</option><option value="CANCELED">요청 취소</option>
+            <option value="">전체</option><option value="REQUESTED">환불 요청</option><option value="APPROVED">승인</option><option value="REJECTED">거절</option><option value="CANCELED">요청 취소</option>
           </select>
         </div>
         {refundsQuery.isPending ? <div className="h-40 animate-pulse bg-slate-50" /> : refundsQuery.isError ? <p className="p-10 text-center text-sm text-red-600">환불 목록을 불러오지 못했어요.</p> : refunds.length === 0 ? <p className="p-10 text-center text-sm text-slate-500">해당하는 환불이 없어요.</p> : (
@@ -3736,7 +3736,7 @@ function AdminStockManagement() {
     <section className="mt-8 space-y-5">
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
         <h2 className="font-bold">일반 상품 재고</h2>
-        <p className="mt-1 text-sm text-slate-500">관리자 권한으로 전체 일반 상품의 재고 현황을 조회해요.</p>
+        <p className="mt-1 text-sm text-slate-500">관리자 권한으로 전체 일반 상품의 재고 현황을 볼 수 있어요.</p>
         {stocksQuery.isPending && <div className="mt-5 h-40 animate-pulse rounded-xl bg-slate-100" />}
         {stocksQuery.isError && <p className="mt-5 text-sm text-red-600">일반 상품 재고를 불러오지 못했어요.</p>}
         {!stocksQuery.isPending && !stocksQuery.isError && stocks.length === 0 && <p className="mt-5 rounded-xl bg-slate-50 px-4 py-10 text-center text-sm text-slate-500">조회할 일반 상품 재고가 없어요.</p>}
@@ -3801,7 +3801,7 @@ function DashboardPage({
 
   const cards: Array<{ label: string; value: string; note: string; to: string }> = seller
     ? [
-        { label: '배송 시작할 주문', value: countOf(preparingQuery, cursorCount(preparingQuery.data)), note: '결제 끝나고 배송 준비 중', to: '/seller/orders' },
+        { label: '배송 시작할 주문', value: countOf(preparingQuery, cursorCount(preparingQuery.data)), note: '결제 완료, 배송 준비 중', to: '/seller/orders' },
         { label: '답할 환불 요청', value: countOf(sellerRefundsQuery, cursorCount(sellerRefundsQuery.data)), note: '승인하거나 거절해 주세요', to: '/seller/refunds' },
         { label: '판매 중 상품', value: countOf(sellerProductsQuery, `${sellerProductsQuery.data?.pageInfo.totalElements ?? 0}개`), note: '일반 상품 기준', to: '/seller/products' },
         { label: '이번 달 정산 완료', value: countOf(sellerSettlementsQuery, money(currentMonthSettlementAmount)), note: '구매 확정된 주문 기준', to: '/seller/settlements' },
@@ -4007,7 +4007,7 @@ function AdminSettlementManagement() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
         <div>
           <h2 className="font-bold">전체 정산</h2>
-          <p className="mt-1 text-xs text-slate-500">모든 판매자의 정산 상태와 금액을 조회해요.</p>
+          <p className="mt-1 text-xs text-slate-500">모든 판매자의 정산 상태와 금액을 볼 수 있어요.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SettlementStatusSelect value={status} onChange={changeStatus} />
@@ -4192,7 +4192,7 @@ function SellerOrderManagement() {
                             </button>
                           </form>
                         ) : (
-                          <span className="whitespace-nowrap text-xs text-slate-400">{delivery.status === 'SHIPPED' ? '도착하면 자동 완료' : '끝남'}</span>
+                          <span className="whitespace-nowrap text-xs text-slate-400">{delivery.status === 'SHIPPED' ? '도착하면 자동 완료' : '-'}</span>
                         )}
                       </td>
                     </tr>
@@ -4399,7 +4399,7 @@ function AdminSellerApplications() {
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-500 sm:w-56"
-              placeholder="업체명·담당자 검색"
+              placeholder="업체명, 담당자 검색"
             />
             <button
               type="submit"
@@ -4443,13 +4443,13 @@ function AdminSellerApplications() {
                   </StatusBadge>
                 </div>
                 <p className="mt-2 text-sm text-slate-600">
-                  대표 {application.repName} · 사업자등록번호 {application.bizRegNo}
+                  대표 {application.repName}, 사업자등록번호 {application.bizRegNo}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  신청자 {application.managerName} · {application.managerPhone} · {application.loginId}
+                  신청자 {application.managerName}, {application.managerPhone}, {application.loginId}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {application.bizAddress} · 신청일 {formatApplicationDate(application.createdAt)}
+                  {application.bizAddress}, 신청일 {formatApplicationDate(application.createdAt)}
                 </p>
               </div>
               {application.status === 'PENDING' && (

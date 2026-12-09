@@ -17,12 +17,12 @@ const AUTO_CONFIRM_MS = 7 * 24 * 60 * 60_000
 
 export function findProduct(state: DemoState, productId: string): DemoProduct {
   const product = state.products.find((item) => item.productId === productId && item.status !== 'DELETED')
-  return product ?? notFound('PRODUCT_NOT_FOUND', '상품을 찾을 수 없습니다.')
+  return product ?? notFound('PRODUCT_NOT_FOUND', '상품을 찾을 수 없어요.')
 }
 
 export function findStock(state: DemoState, productId: string): DemoStock {
   const stock = state.stocks.find((item) => item.productId === productId && !item.deleted)
-  return stock ?? notFound('PRODUCT_STOCK_NOT_FOUND', '재고 정보가 없습니다.')
+  return stock ?? notFound('PRODUCT_STOCK_NOT_FOUND', '재고 정보가 없어요.')
 }
 
 /** ProductStock.refreshStatus: total 0 이하 SOLD_OUT, available이 기준 이하면 LOW_STOCK */
@@ -56,8 +56,8 @@ export function changeStock(state: DemoState, productId: string, totalDelta: num
 
 export function findTimeDeal(state: DemoState, timeDealId: string): DemoTimeDeal {
   const deal = state.timeDeals.find((item) => item.timeDealId === timeDealId)
-  if (!deal) return notFound('TIME_DEAL_NOT_FOUND', '타임딜을 찾을 수 없습니다.')
-  if (deal.deleted) return conflict('TIME_DEAL_DELETED', '삭제된 타임딜입니다.')
+  if (!deal) return notFound('TIME_DEAL_NOT_FOUND', '타임딜을 찾을 수 없어요.')
+  if (deal.deleted) return conflict('TIME_DEAL_DELETED', '삭제된 타임딜이에요.')
   return deal
 }
 
@@ -85,7 +85,7 @@ export function findItem(state: DemoState, orderItemId: string) {
       if (item) return { order, group, item }
     }
   }
-  return notFound('ORDER_ITEM_NOT_FOUND', '주문상품을 찾을 수 없습니다.')
+  return notFound('ORDER_ITEM_NOT_FOUND', '주문상품을 찾을 수 없어요.')
 }
 
 export function isCancelable(item: DemoOrderItem, group: DemoDeliveryGroup) {
@@ -156,7 +156,7 @@ export function advanceTime(state: DemoState, now: number) {
         userId: subscriber.userId,
         type: 'TIME_DEAL_OPENING_SOON',
         title: '타임딜 오픈 임박',
-        content: `${deal.name} 타임딜이 ${formatKst(startAt)}에 시작됩니다.`,
+        content: `${deal.name} 타임딜이 ${formatKst(startAt)}에 시작돼요.`,
         referenceType: 'TIME_DEAL',
         referenceId: deal.timeDealId,
         read: false,

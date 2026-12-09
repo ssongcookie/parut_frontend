@@ -57,11 +57,11 @@ type ProductSeed = {
 const PRODUCT_SEEDS: ProductSeed[] = [
   { n: 1, name: '못난이 사과 5kg', category: 'FRUIT', appearanceType: 'UGLY', price: 19900, origin: '경북 청송', description: '모양은 조금 울퉁불퉁하지만 당도 14brix 이상만 골랐어요. 주스나 잼용으로도 좋아요.', saleUnit: 'KG', unitQuantity: 5, harvestDaysAgo: 3, status: 'ON_SALE', total: 40, threshold: 5 },
   { n: 2, name: '제주 감귤 3kg', category: 'FRUIT', appearanceType: 'NORMAL', price: 15900, origin: '제주 서귀포', description: '노지에서 자란 새콤달콤한 감귤. 수확 후 바로 보내드려요.', saleUnit: 'KG', unitQuantity: 3, harvestDaysAgo: 2, status: 'ON_SALE', total: 4, threshold: 5 },
-  { n: 3, name: '유기농 흙당근 2kg', category: 'VEGETABLE', appearanceType: 'UGLY', price: 8900, origin: '제주 구좌', description: '흙이 묻은 채로 보내 신선도가 오래가요. 크기가 제각각인 못난이 상품입니다.', saleUnit: 'KG', unitQuantity: 2, harvestDaysAgo: 4, status: 'ON_SALE', total: 60, threshold: 10 },
+  { n: 3, name: '유기농 흙당근 2kg', category: 'VEGETABLE', appearanceType: 'UGLY', price: 8900, origin: '제주 구좌', description: '흙이 묻은 채로 보내 신선도가 오래가요. 크기가 제각각인 못난이 상품이에요.', saleUnit: 'KG', unitQuantity: 2, harvestDaysAgo: 4, status: 'ON_SALE', total: 60, threshold: 10 },
   { n: 4, name: '무안 햇양파 3kg', category: 'VEGETABLE', appearanceType: 'NORMAL', price: 7900, origin: '전남 무안', description: '아삭하고 단맛이 강한 햇양파예요.', saleUnit: 'KG', unitQuantity: 3, harvestDaysAgo: 5, status: 'ON_SALE', total: 80, threshold: 10 },
   { n: 5, name: '김제 신동진 쌀 10kg', category: 'GRAIN', appearanceType: 'NORMAL', price: 32900, origin: '전북 김제', description: '올해 도정한 신동진 품종. 밥알이 크고 찰져요.', saleUnit: 'KG', unitQuantity: 10, harvestDaysAgo: 20, status: 'ON_SALE', total: 25, threshold: 5 },
   { n: 6, name: '강원 찰옥수수 10입', category: 'GRAIN', appearanceType: 'NORMAL', price: 13900, origin: '강원 홍천', description: '쫀득한 찰옥수수. 이번 수확분은 모두 판매됐어요.', saleUnit: 'EA', unitQuantity: 10, harvestDaysAgo: 6, status: 'SOLD_OUT', total: 0, threshold: 5 },
-  { n: 7, name: '못난이 파프리카 1kg', category: 'VEGETABLE', appearanceType: 'UGLY', price: 9900, origin: '경남 진주', description: '색과 모양이 고르지 않은 파프리카 모음. 판매를 잠시 멈춘 상품입니다.', saleUnit: 'KG', unitQuantity: 1, harvestDaysAgo: 3, status: 'SUSPENDED', total: 30, threshold: 5 },
+  { n: 7, name: '못난이 파프리카 1kg', category: 'VEGETABLE', appearanceType: 'UGLY', price: 9900, origin: '경남 진주', description: '색과 모양이 고르지 않은 파프리카 모음. 판매를 잠시 멈춘 상품이에요.', saleUnit: 'KG', unitQuantity: 1, harvestDaysAgo: 3, status: 'SUSPENDED', total: 30, threshold: 5 },
   { n: 8, name: '장흥 표고버섯 500g', category: 'ETC', appearanceType: 'NORMAL', price: 12900, origin: '전남 장흥', description: '참나무 원목에서 키운 표고버섯. 아직 판매 전(임시저장) 상품이에요.', saleUnit: 'G', unitQuantity: 500, harvestDaysAgo: 1, status: 'DRAFT', total: 20, threshold: 3 },
 ]
 
@@ -347,7 +347,7 @@ export function createSeed(nowMs: number = Date.now()): DemoState {
       userId: customerId,
       type: 'TIME_DEAL_OPENING_SOON',
       title: '타임딜 오픈 임박',
-      content: `${timeDeals[0].name} 타임딜이 ${formatKst(nowMs - 1 * HOUR)}에 시작됩니다.`,
+      content: `${timeDeals[0].name} 타임딜이 ${formatKst(nowMs - 1 * HOUR)}에 시작돼요.`,
       referenceType: 'TIME_DEAL',
       referenceId: timeDeals[0].timeDealId,
       read: false,
@@ -359,7 +359,7 @@ export function createSeed(nowMs: number = Date.now()): DemoState {
       userId: customerId,
       type: 'TIME_DEAL_OPENING_SOON',
       title: '타임딜 오픈 임박',
-      content: `${timeDeals[2].name} 타임딜이 ${formatKst(nowMs - 1 * DAY - 3 * HOUR)}에 시작됩니다.`,
+      content: `${timeDeals[2].name} 타임딜이 ${formatKst(nowMs - 1 * DAY - 3 * HOUR)}에 시작돼요.`,
       referenceType: 'TIME_DEAL',
       referenceId: timeDeals[2].timeDealId,
       read: true,

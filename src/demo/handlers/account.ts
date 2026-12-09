@@ -60,12 +60,12 @@ const addressResponse = (address: DemoAddress) => ({
 
 function findUser(state: DemoState, userId: string) {
   const user = state.users.find((candidate) => candidate.id === userId && !candidate.deletedAt)
-  return user ?? notFound('USER_NOT_FOUND', '사용자를 찾을 수 없습니다.')
+  return user ?? notFound('USER_NOT_FOUND', '사용자를 찾을 수 없어요.')
 }
 
 function findSeller(state: DemoState, sellerId: string) {
   const seller = state.sellers.find((candidate) => candidate.id === sellerId)
-  return seller ?? notFound('SELLER_NOT_FOUND', '판매자를 찾을 수 없습니다.')
+  return seller ?? notFound('SELLER_NOT_FOUND', '판매자를 찾을 수 없어요.')
 }
 
 function loginUser(ctx: Ctx, state: DemoState) {
@@ -88,7 +88,7 @@ function signup(ctx: Ctx, state: DemoState) {
   requiredStr(ctx.body, 'password', '비밀번호를 입력해 주세요.')
   const name = requiredStr(ctx.body, 'name', '이름을 입력해 주세요.')
   if (state.users.some((user) => user.username === username)) {
-    conflict('DUPLICATE_USERNAME', '이미 사용 중인 사용자명입니다.')
+    conflict('DUPLICATE_USERNAME', '이미 사용 중인 사용자명이에요.')
   }
   state.users.push({
     id: newId(),
@@ -104,7 +104,7 @@ function signup(ctx: Ctx, state: DemoState) {
 function reissue(ctx: Ctx) {
   const payload = parseToken(ctx.headers['refresh-token'])
   if (!payload || payload.typ !== 'refresh' || payload.exp * 1000 <= ctx.now) {
-    return fail(401, 'INVALID_REFRESH_TOKEN', '유효하지 않거나 만료된 리프레시 토큰입니다. 다시 로그인해주세요.')
+    return fail(401, 'INVALID_REFRESH_TOKEN', '유효하지 않거나 만료된 리프레시 토큰이에요. 다시 로그인해주세요.')
   }
   return issueTokens(payload.sub, payload.role, ctx.now)
 }
@@ -125,7 +125,7 @@ function hasActiveOrder(state: DemoState, userId: string) {
 function assertSelfOrAdmin(ctx: Ctx, targetId: string) {
   const auth = requireRole(ctx, 'CUSTOMER', 'ADMIN')
   if (auth.role === 'CUSTOMER' && auth.userId !== targetId) {
-    forbidden('사용자 관리 권한이 없습니다.', 'USER_ACCESS_DENIED')
+    forbidden('사용자 관리 권한이 없어요.', 'USER_ACCESS_DENIED')
   }
 }
 
@@ -142,7 +142,7 @@ function findMyAddress(ctx: Ctx, state: DemoState) {
   const address = state.addresses.find(
     (candidate) => candidate.addressId === ctx.params.addressId && candidate.userId === userId,
   )
-  return address ?? notFound('ADDRESS_NOT_FOUND', '배송지를 찾을 수 없습니다.')
+  return address ?? notFound('ADDRESS_NOT_FOUND', '배송지를 찾을 수 없어요.')
 }
 
 const ADDRESS_FIELDS = ['addressName', 'recipientName', 'recipientPhone', 'zipCode', 'addressBase', 'addressDetail'] as const
@@ -205,7 +205,7 @@ export const accountRoutes: Route[] = [
     assertSelfOrAdmin(ctx, ctx.params.userId)
     const user = findUser(state, ctx.params.userId)
     if (hasActiveOrder(state, user.id)) {
-      conflict('ACTIVE_ORDER_EXISTS', '진행 중인 주문이 있어 탈퇴할 수 없습니다.')
+      conflict('ACTIVE_ORDER_EXISTS', '진행 중인 주문이 있어 탈퇴할 수 없어요.')
     }
     user.deletedAt = nowIso(ctx)
     return { id: user.id, deletedAt: user.deletedAt }
@@ -269,7 +269,7 @@ export const accountRoutes: Route[] = [
     for (const field of SELLER_APPLY_FIELDS) requiredStr(ctx.body, field, '입점 신청 항목을 모두 입력해 주세요.')
     const loginId = str(ctx.body, 'loginId')!
     if (state.sellers.some((seller) => seller.loginId === loginId)) {
-      conflict('DUPLICATE_USERNAME', '이미 사용 중인 사용자명입니다.')
+      conflict('DUPLICATE_USERNAME', '이미 사용 중인 사용자명이에요.')
     }
     const seller: DemoSeller = {
       id: newId(),
@@ -311,7 +311,7 @@ export const accountRoutes: Route[] = [
     requireRole(ctx, 'ADMIN')
     const seller = findSeller(state, ctx.params.applicationId)
     const status = str(ctx.body, 'status')
-    if (status !== 'APPROVED' && status !== 'REJECTED') return badRequest('처리 상태는 APPROVED 또는 REJECTED여야 합니다.')
+    if (status !== 'APPROVED' && status !== 'REJECTED') return badRequest('처리 상태는 승인이나 거절이어야 해요.')
     const rejectReason = str(ctx.body, 'rejectReason')?.trim() || null
     if (status === 'REJECTED' && !rejectReason) badRequest('반려 사유를 입력해 주세요.')
     seller.status = status
@@ -322,7 +322,7 @@ export const accountRoutes: Route[] = [
   route('PATCH', '/api/v1/sellers/:sellerId', (ctx, state) => {
     const auth = requireRole(ctx, 'SELLER', 'PENDING_SELLER', 'ADMIN')
     if (auth.role !== 'ADMIN' && auth.userId !== ctx.params.sellerId) {
-      forbidden('판매자 관리 권한이 없습니다.', 'SELLER_ACCESS_DENIED')
+      forbidden('판매자 관리 권한이 없어요.', 'SELLER_ACCESS_DENIED')
     }
     const seller = findSeller(state, ctx.params.sellerId)
     for (const field of ['companyName', 'bizAddress', 'managerName', 'managerPhone', 'managerEmail'] as const) {
@@ -364,8 +364,8 @@ export const accountRoutes: Route[] = [
   route('PATCH', '/api/v1/notifications/:notificationId/read', (ctx, state) => {
     const { userId } = requireRole(ctx)
     const notification = state.notifications.find((item) => item.notificationId === ctx.params.notificationId)
-    if (!notification) return notFound('NOTIFICATION_NOT_FOUND', '알림을 찾을 수 없습니다.')
-    if (notification.userId !== userId) forbidden('알림에 접근할 권한이 없습니다.', 'NOTIFICATION_ACCESS_DENIED')
+    if (!notification) return notFound('NOTIFICATION_NOT_FOUND', '알림을 찾을 수 없어요.')
+    if (notification.userId !== userId) forbidden('알림에 접근할 권한이 없어요.', 'NOTIFICATION_ACCESS_DENIED')
     if (!notification.read) {
       notification.read = true
       notification.readAt = nowIso(ctx)
@@ -375,7 +375,7 @@ export const accountRoutes: Route[] = [
 
   route('POST', '/api/v1/notification-subscriptions/time-deals', (ctx, state) => {
     const { userId } = requireRole(ctx, 'CUSTOMER')
-    const timeDealId = requiredStr(ctx.body, 'timeDealId', '타임딜 ID는 필수입니다.')
+    const timeDealId = requiredStr(ctx.body, 'timeDealId', '타임딜 ID는 필수예요.')
     const existing = state.subscriptions.find((item) => item.userId === userId && item.timeDealId === timeDealId)
     if (existing) existing.subscribed = true
     else state.subscriptions.push({ userId, timeDealId, subscribed: true })
@@ -386,7 +386,7 @@ export const accountRoutes: Route[] = [
     const existing = state.subscriptions.find(
       (item) => item.userId === userId && item.timeDealId === ctx.params.timeDealId,
     )
-    if (!existing) return notFound('TIME_DEAL_SUBSCRIPTION_NOT_FOUND', '타임딜 알림 신청 내역을 찾을 수 없습니다.')
+    if (!existing) return notFound('TIME_DEAL_SUBSCRIPTION_NOT_FOUND', '타임딜 알림 신청 내역을 찾을 수 없어요.')
     existing.subscribed = false
     return null
   }),

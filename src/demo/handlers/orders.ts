@@ -160,12 +160,12 @@ const adminSettlementResponse = (settlement: DemoSettlement) => ({
 
 function findOrder(state: DemoState, orderId: string) {
   const order = state.orders.find((candidate) => candidate.orderId === orderId)
-  return order ?? notFound('ORDER_NOT_FOUND', '주문을 찾을 수 없습니다.')
+  return order ?? notFound('ORDER_NOT_FOUND', '주문을 찾을 수 없어요.')
 }
 
 function findMyOrder(ctx: Ctx, state: DemoState, userId: string) {
   const order = findOrder(state, ctx.params.orderId)
-  if (order.userId !== userId) forbidden('본인의 주문만 조회할 수 있습니다.', 'ORDER_ACCESS_DENIED')
+  if (order.userId !== userId) forbidden('본인의 주문만 조회할 수 있어요.', 'ORDER_ACCESS_DENIED')
   return order
 }
 
@@ -223,20 +223,20 @@ function createOrder(ctx: Ctx, state: DemoState) {
   if (!Array.isArray(items) || items.length === 0) return badRequest('주문할 상품을 선택해 주세요.')
   const lines = items.map((raw) => {
     const line = raw as Record<string, unknown>
-    const productId = requiredStr(line, 'productId', '상품 ID는 필수입니다.')
+    const productId = requiredStr(line, 'productId', '상품 ID는 필수예요.')
     const quantity = requiredNum(line, 'quantity', '주문 수량을 입력해 주세요.')
-    if (!Number.isInteger(quantity) || quantity <= 0) badRequest('주문 수량은 1개 이상이어야 합니다.')
+    if (!Number.isInteger(quantity) || quantity <= 0) badRequest('주문 수량은 1개 이상이어야 해요.')
     const product = findProduct(state, productId)
     const stock = findStock(state, productId)
-    if (product.status !== 'ON_SALE') conflict('PRODUCT_UNAVAILABLE', `판매 중이 아닌 상품입니다. (${product.name})`)
+    if (product.status !== 'ON_SALE') conflict('PRODUCT_UNAVAILABLE', `판매 중이 아닌 상품이에요. (${product.name})`)
     if (stock.availableQuantity < quantity) {
-      conflict('STOCK_SHORTAGE', `재고가 부족합니다. (${product.name}, 남은 수량 ${stock.availableQuantity}개)`)
+      conflict('STOCK_SHORTAGE', `재고가 부족해요. (${product.name}, 남은 수량 ${stock.availableQuantity}개)`)
     }
     return { product, quantity }
   })
   const sellerIds = [...new Set(lines.map((line) => line.product.sellerId))]
   if (sellerIds.length > MAX_SELLER_COUNT) {
-    badRequest('한 번에 주문할 수 있는 판매자 수를 초과했습니다.', 'TOO_MANY_SELLERS')
+    badRequest('한 번에 주문할 수 있는 판매자 수를 초과했어요.', 'TOO_MANY_SELLERS')
   }
   readRecipient(ctx.body)
   // 판매자마다 배송 그룹 하나, 배송비 3,000원
@@ -268,18 +268,18 @@ function createOrder(ctx: Ctx, state: DemoState) {
 
 function createTimeDealOrder(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'CUSTOMER')
-  const timeDealId = requiredStr(ctx.body, 'timeDealId', '타임딜 ID는 필수입니다.')
+  const timeDealId = requiredStr(ctx.body, 'timeDealId', '타임딜 ID는 필수예요.')
   const quantity = requiredNum(ctx.body, 'quantity', '주문 수량을 입력해 주세요.')
   readRecipient(ctx.body)
   const deal = findTimeDeal(state, timeDealId)
   updateSaleStatus(deal, ctx.now)
   if (deal.status === 'STOPPED' || deal.status === 'ENDED') {
-    conflict('TIME_DEAL_NOT_ACTIVE', '판매가 끝났거나 중단된 타임딜입니다.')
+    conflict('TIME_DEAL_NOT_ACTIVE', '판매가 끝났거나 중단된 타임딜이에요.')
   }
   if (deal.status !== 'ACTIVE' || ctx.now < Date.parse(deal.startAt) || ctx.now >= Date.parse(deal.endAt)) {
-    conflict('TIME_DEAL_SALE_PERIOD_INVALID', '아직 판매 기간이 아닌 타임딜입니다. 오픈 알림을 신청해 보세요.')
+    conflict('TIME_DEAL_SALE_PERIOD_INVALID', '아직 판매 기간이 아닌 타임딜이에요. 오픈 알림을 신청해 보세요.')
   }
-  if (!Number.isInteger(quantity) || quantity < 1) badRequest('구매 수량은 1개 이상이어야 합니다.', 'TIME_DEAL_INVALID_PURCHASE_QUANTITY')
+  if (!Number.isInteger(quantity) || quantity < 1) badRequest('구매 수량은 1개 이상이어야 해요.', 'TIME_DEAL_INVALID_PURCHASE_QUANTITY')
   const alreadyPurchased = state.orders
     .filter((order) => order.userId === userId && order.orderStatus !== 'ABORTED')
     .flatMap(allItems)
@@ -288,11 +288,11 @@ function createTimeDealOrder(ctx: Ctx, state: DemoState) {
   if (alreadyPurchased + quantity > deal.maxPurchaseQuantity) {
     conflict(
       'TIME_DEAL_EXCEEDS_MAX_PURCHASE_QUANTITY',
-      `1인당 최대 ${deal.maxPurchaseQuantity}개까지 살 수 있습니다. (이미 ${alreadyPurchased}개 구매)`,
+      `1인당 최대 ${deal.maxPurchaseQuantity}개까지 살 수 있어요. (이미 ${alreadyPurchased}개 구매)`,
     )
   }
   if (deal.stock.availableQuantity < quantity) {
-    conflict('TIME_DEAL_STOCK_INSUFFICIENT', `판매 가능한 재고가 부족합니다. (남은 수량 ${deal.stock.availableQuantity}개)`)
+    conflict('TIME_DEAL_STOCK_INSUFFICIENT', `판매 가능한 재고가 부족해요. (남은 수량 ${deal.stock.availableQuantity}개)`)
   }
   deal.stock.availableQuantity -= quantity
   deal.stock.reservedQuantity += quantity
@@ -366,18 +366,18 @@ function cancelOrder(ctx: Ctx, state: DemoState) {
       const item = group.items.find((candidate) => candidate.orderItemId === String(id))
       if (item) return { group, item }
     }
-    return notFound('ORDER_ITEM_NOT_FOUND', '주문상품을 찾을 수 없습니다.')
+    return notFound('ORDER_ITEM_NOT_FOUND', '주문상품을 찾을 수 없어요.')
   })
   const owned =
     auth.role === 'SELLER'
       ? targets.every(({ group }) => group.sellerId === auth.userId)
       : order.userId === auth.userId
-  if (!owned) forbidden('본인의 주문만 취소할 수 있습니다.', 'ORDER_ACCESS_DENIED')
+  if (!owned) forbidden('본인의 주문만 취소할 수 있어요.', 'ORDER_ACCESS_DENIED')
   for (const { group, item } of targets) {
     if (group.groupStatus === 'SHIPPED' || group.groupStatus === 'DELIVERED') {
-      conflict('ORDER_ALREADY_SHIPPED', '배송이 시작되어 취소할 수 없습니다. 환불로 진행해주세요.')
+      conflict('ORDER_ALREADY_SHIPPED', '배송이 시작되어 취소할 수 없어요. 환불로 진행해주세요.')
     }
-    if (!isCancelable(item, group)) conflict('INVALID_ORDER_STATUS', '현재 주문 상태에서는 처리할 수 없습니다.')
+    if (!isCancelable(item, group)) conflict('INVALID_ORDER_STATUS', '현재 주문 상태에서는 처리할 수 없어요.')
   }
   const targetIds = new Set(targets.map(({ item }) => item.orderItemId))
   // 그룹에 남는 주문상품이 없으면 그 그룹의 배송비도 함께 돌려준다.
@@ -427,20 +427,20 @@ function cancelOrder(ctx: Ctx, state: DemoState) {
 function confirmOrderItem(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'CUSTOMER')
   const order = findOrder(state, ctx.params.orderId)
-  if (order.userId !== userId) forbidden('본인의 주문만 구매 확정할 수 있습니다.', 'ORDER_ACCESS_DENIED')
+  if (order.userId !== userId) forbidden('본인의 주문만 구매 확정할 수 있어요.', 'ORDER_ACCESS_DENIED')
   const group = order.deliveryGroups.find((candidate) =>
     candidate.items.some((item) => item.orderItemId === ctx.params.orderItemId),
   )
   const item = group?.items.find((candidate) => candidate.orderItemId === ctx.params.orderItemId)
-  if (!group || !item) return notFound('ORDER_ITEM_NOT_FOUND', '주문상품을 찾을 수 없습니다.')
+  if (!group || !item) return notFound('ORDER_ITEM_NOT_FOUND', '주문상품을 찾을 수 없어요.')
   // 이미 확정된 상품은 처음 확정 시각을 그대로 돌려준다 (멱등)
   if (item.itemStatus !== 'CONFIRMED') {
     if (group.groupStatus !== 'DELIVERED' || item.itemStatus !== 'ORDERED') {
       conflict(
         'ORDER_ITEM_CONFIRMATION_NOT_ALLOWED',
         item.itemStatus === 'REFUND_REQUESTED'
-          ? '환불 요청 중인 상품은 구매 확정할 수 없습니다.'
-          : '배송 완료된 주문상품만 구매 확정할 수 있습니다.',
+          ? '환불 요청 중인 상품은 구매 확정할 수 없어요.'
+          : '배송 완료된 주문상품만 구매 확정할 수 있어요.',
       )
     }
     confirmItem(state, group, item, ctx.now)
@@ -452,11 +452,11 @@ function confirmOrderItem(ctx: Ctx, state: DemoState) {
 
 function paymentReady(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'CUSTOMER')
-  const order = findOrder(state, requiredStr(ctx.body, 'orderId', '주문 ID는 필수입니다.'))
-  if (order.userId !== userId) forbidden('본인의 주문만 결제할 수 있습니다.', 'ORDER_ACCESS_DENIED')
-  if (order.orderStatus !== 'STOCK_RESERVED') conflict('INVALID_ORDER_STATUS', '결제를 준비할 수 없는 주문 상태입니다.')
+  const order = findOrder(state, requiredStr(ctx.body, 'orderId', '주문 ID는 필수예요.'))
+  if (order.userId !== userId) forbidden('본인의 주문만 결제할 수 있어요.', 'ORDER_ACCESS_DENIED')
+  if (order.orderStatus !== 'STOCK_RESERVED') conflict('INVALID_ORDER_STATUS', '결제를 준비할 수 없는 주문 상태예요.')
   if (order.payment && order.payment.paymentStatus !== 'ABORTED') {
-    conflict('PAYMENT_ALREADY_EXISTS', '진행 중이거나 완료된 결제가 있습니다.')
+    conflict('PAYMENT_ALREADY_EXISTS', '진행 중이거나 완료된 결제가 있어요.')
   }
   const totalAmount = order.totalProductAmount + order.totalDeliveryFee
   const method = str(ctx.body, 'paymentMethod') === 'CREDIT_CARD' ? 'CREDIT_CARD' : 'TOSS_PAY'
@@ -491,14 +491,14 @@ function paymentReady(ctx: Ctx, state: DemoState) {
 
 function paymentConfirm(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'CUSTOMER')
-  const paymentKey = requiredStr(ctx.body, 'paymentKey', '결제 키가 없습니다.')
-  const tossOrderId = requiredStr(ctx.body, 'tossOrderId', '주문번호가 없습니다.')
-  const amount = requiredNum(ctx.body, 'amount', '결제 금액이 없습니다.')
+  const paymentKey = requiredStr(ctx.body, 'paymentKey', '결제 키가 없어요.')
+  const tossOrderId = requiredStr(ctx.body, 'tossOrderId', '주문번호가 없어요.')
+  const amount = requiredNum(ctx.body, 'amount', '결제 금액이 없어요.')
   const order = state.orders.find((candidate) => candidate.orderNo === tossOrderId)
   const payment = order?.payment
-  if (!order || !payment) return notFound('PAYMENT_NOT_FOUND', '결제를 찾을 수 없습니다.')
-  if (order.userId !== userId) forbidden('본인의 주문만 결제할 수 있습니다.', 'ORDER_ACCESS_DENIED')
-  if (payment.totalAmount !== amount) badRequest('결제 금액이 일치하지 않습니다.', 'PAYMENT_AMOUNT_MISMATCH')
+  if (!order || !payment) return notFound('PAYMENT_NOT_FOUND', '결제를 찾을 수 없어요.')
+  if (order.userId !== userId) forbidden('본인의 주문만 결제할 수 있어요.', 'ORDER_ACCESS_DENIED')
+  if (payment.totalAmount !== amount) badRequest('결제 금액이 일치하지 않아요.', 'PAYMENT_AMOUNT_MISMATCH')
   const result = () => ({
     paymentId: payment.paymentId,
     orderId: order.orderId,
@@ -513,8 +513,8 @@ function paymentConfirm(ctx: Ctx, state: DemoState) {
   })
   // 같은 결제 키로 다시 확인하면 첫 결과를 돌려준다 (새로고침, StrictMode 중복 호출 대비)
   if (payment.paymentStatus === 'DONE' && payment.paymentKey === paymentKey) return result()
-  if (payment.paymentStatus !== 'IN_PROGRESS') conflict('INVALID_PAYMENT_STATUS', '현재 결제 상태에서는 처리할 수 없습니다.')
-  if (order.orderStatus !== 'PAYMENT_PENDING') conflict('INVALID_ORDER_STATUS', '현재 주문 상태에서는 처리할 수 없습니다.')
+  if (payment.paymentStatus !== 'IN_PROGRESS') conflict('INVALID_PAYMENT_STATUS', '현재 결제 상태에서는 처리할 수 없어요.')
+  if (order.orderStatus !== 'PAYMENT_PENDING') conflict('INVALID_ORDER_STATUS', '현재 주문 상태에서는 처리할 수 없어요.')
   const approvedAt = nowIso(ctx)
   payment.paymentStatus = 'DONE'
   payment.paymentKey = paymentKey
@@ -559,7 +559,7 @@ function paymentConfirm(ctx: Ctx, state: DemoState) {
 
 function findDelivery(state: DemoState, deliveryId: string) {
   const delivery = state.deliveries.find((candidate) => candidate.deliveryId === deliveryId)
-  return delivery ?? notFound('DELIVERY_NOT_FOUND', '배송 정보를 찾을 수 없습니다.')
+  return delivery ?? notFound('DELIVERY_NOT_FOUND', '배송 정보를 찾을 수 없어요.')
 }
 
 function shipDelivery(ctx: Ctx, state: DemoState) {
@@ -568,13 +568,13 @@ function shipDelivery(ctx: Ctx, state: DemoState) {
   if (!trackingNumber || trackingNumber.length > 30) badRequest('운송장 번호를 1~30자로 입력해 주세요.')
   const delivery = findDelivery(state, ctx.params.deliveryId)
   if (delivery.status !== 'PREPARING') {
-    conflict('DELIVERY_INVALID_STATUS_TRANSITION', '배송 준비 중인 배송만 발송할 수 있습니다.')
+    conflict('DELIVERY_INVALID_STATUS_TRANSITION', '배송 준비 중인 배송만 발송할 수 있어요.')
   }
-  if (delivery.sellerId !== userId) forbidden('본인 상품의 배송만 처리할 수 있습니다.')
+  if (delivery.sellerId !== userId) forbidden('본인 상품의 배송만 처리할 수 있어요.')
   const order = findOrder(state, delivery.orderId)
   const group = order.deliveryGroups.find((candidate) => candidate.deliveryGroupId === delivery.deliveryGroupId)
   if (!group || !group.items.some((item) => item.itemStatus === 'ORDERED')) {
-    conflict('DELIVERY_NO_SHIPPABLE_ITEMS', '배송할 수 있는 주문상품이 없습니다. (모두 취소됨)')
+    conflict('DELIVERY_NO_SHIPPABLE_ITEMS', '배송할 수 있는 주문상품이 없어요. (모두 취소됨)')
   }
   delivery.status = 'SHIPPED'
   delivery.trackingNumber = trackingNumber!
@@ -595,7 +595,7 @@ function shipDelivery(ctx: Ctx, state: DemoState) {
 
 function findRefund(state: DemoState, refundId: string) {
   const refund = state.refunds.find((candidate) => candidate.refundId === refundId)
-  return refund ?? notFound('REFUND_NOT_FOUND', '환불 요청을 찾을 수 없습니다.')
+  return refund ?? notFound('REFUND_NOT_FOUND', '환불 요청을 찾을 수 없어요.')
 }
 
 function requestRefund(ctx: Ctx, state: DemoState) {
@@ -604,17 +604,17 @@ function requestRefund(ctx: Ctx, state: DemoState) {
   if (!reason) badRequest('환불 사유를 입력해 주세요.')
   if (reason!.length > 500) badRequest('환불 사유는 500자 이하로 입력해 주세요.')
   const { order, group, item } = findItem(state, ctx.params.orderItemId)
-  if (order.userId !== userId) forbidden('본인의 주문상품만 환불을 요청할 수 있습니다.', 'REFUND_NOT_ALLOWED')
+  if (order.userId !== userId) forbidden('본인의 주문상품만 환불을 요청할 수 있어요.', 'REFUND_NOT_ALLOWED')
   if (item.itemStatus !== 'ORDERED' || group.groupStatus !== 'DELIVERED') {
-    conflict('REFUND_NOT_ALLOWED', '배송 완료된 주문상품만 환불을 요청할 수 있습니다.')
+    conflict('REFUND_NOT_ALLOWED', '배송 완료된 주문상품만 환불을 요청할 수 있어요.')
   }
   const delivery = state.deliveries.find((candidate) => candidate.deliveryGroupId === group.deliveryGroupId)
   const deliveredAt = delivery?.deliveredAt ? Date.parse(delivery.deliveredAt) : null
   if (deliveredAt === null || ctx.now < deliveredAt || ctx.now > deliveredAt + REFUND_WINDOW_MS) {
-    conflict('REFUND_NOT_ALLOWED', '배송 완료 후 7일이 지나 환불을 요청할 수 없습니다.')
+    conflict('REFUND_NOT_ALLOWED', '배송 완료 후 7일이 지나 환불을 요청할 수 없어요.')
   }
   if (state.refunds.some((refund) => refund.orderItemId === item.orderItemId && refund.status !== 'CANCELED')) {
-    conflict('REFUND_ALREADY_REQUESTED', '이 주문상품에는 이미 환불 요청 이력이 있습니다.')
+    conflict('REFUND_ALREADY_REQUESTED', '이 주문상품에는 이미 환불 요청 이력이 있어요.')
   }
   item.itemStatus = 'REFUND_REQUESTED'
   const refund: DemoRefund = {
@@ -644,11 +644,11 @@ function approveRefunds(ctx: Ctx, state: DemoState) {
     return badRequest('승인할 환불을 선택해 주세요.')
   }
   const refunds = ids.map((id) => findRefund(state, String(id)))
-  if (refunds.some((refund) => refund.status !== 'REQUESTED')) conflict('REFUND_ALREADY_PROCESSED', '이미 처리된 환불 요청입니다.')
+  if (refunds.some((refund) => refund.status !== 'REQUESTED')) conflict('REFUND_ALREADY_PROCESSED', '이미 처리된 환불 요청이에요.')
   const found = refunds.map((refund) => findItem(state, refund.orderItemId))
-  if (found.some(({ group }) => group.sellerId !== userId)) forbidden('본인 상품의 환불만 처리할 수 있습니다.')
+  if (found.some(({ group }) => group.sellerId !== userId)) forbidden('본인 상품의 환불만 처리할 수 있어요.')
   const orderIds = new Set(found.map(({ order }) => order.orderId))
-  if (orderIds.size > 1) badRequest('같은 주문의 환불만 한 번에 승인할 수 있습니다.')
+  if (orderIds.size > 1) badRequest('같은 주문의 환불만 한 번에 승인할 수 있어요.')
   const order = found[0].order
   const total = refunds.reduce((sum, refund) => sum + refund.refundAmount, 0)
   const processedAt = nowIso(ctx)
@@ -673,7 +673,7 @@ function completeSettlements(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'ADMIN')
   const ids = ctx.body.settlementIds
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50 || new Set(ids).size !== ids.length) {
-    return badRequest('정산은 한 번에 1~50건까지, 중복 없이 완료할 수 있습니다.')
+    return badRequest('정산은 한 번에 1~50건까지, 중복 없이 완료할 수 있어요.')
   }
   const settledAt = nowIso(ctx)
   return ids.map((rawId) => {
@@ -775,7 +775,7 @@ export const orderRoutes: Route[] = [
     const { userId } = requireRole(ctx, 'CUSTOMER')
     const refund = findRefund(state, ctx.params.refundId)
     if (refund.customerId !== userId || refund.status !== 'REQUESTED') {
-      conflict('REFUND_CANCEL_NOT_ALLOWED', '요청 중(REQUESTED)인 본인 환불만 취소할 수 있습니다.')
+      conflict('REFUND_CANCEL_NOT_ALLOWED', '요청 중(REQUESTED)인 본인 환불만 취소할 수 있어요.')
     }
     findItem(state, refund.orderItemId).item.itemStatus = 'ORDERED'
     refund.status = 'CANCELED'
@@ -788,8 +788,8 @@ export const orderRoutes: Route[] = [
     if (!rejectionReason || rejectionReason.length > 500) badRequest('거절 사유를 1~500자로 입력해 주세요.')
     const refund = findRefund(state, ctx.params.refundId)
     const { item, group } = findItem(state, refund.orderItemId)
-    if (group.sellerId !== userId) forbidden('본인 상품의 환불만 처리할 수 있습니다.')
-    if (refund.status !== 'REQUESTED') conflict('REFUND_ALREADY_PROCESSED', '이미 처리된 환불 요청입니다.')
+    if (group.sellerId !== userId) forbidden('본인 상품의 환불만 처리할 수 있어요.')
+    if (refund.status !== 'REQUESTED') conflict('REFUND_ALREADY_PROCESSED', '이미 처리된 환불 요청이에요.')
     item.itemStatus = 'ORDERED'
     refund.status = 'REJECTED'
     refund.rejectionReason = rejectionReason!

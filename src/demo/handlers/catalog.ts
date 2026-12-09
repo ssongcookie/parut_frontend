@@ -151,7 +151,7 @@ function oneOf<T extends string>(values: T[], value: string | undefined, message
 function ownProduct(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'SELLER')
   const product = findProduct(state, ctx.params.productId)
-  if (product.sellerId !== userId) forbidden('상품 작업에 대한 권한이 없습니다.', 'PRODUCT_ACCESS_DENIED')
+  if (product.sellerId !== userId) forbidden('상품 작업에 대한 권한이 없어요.', 'PRODUCT_ACCESS_DENIED')
   return product
 }
 
@@ -159,39 +159,39 @@ function ownTimeDeal(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'SELLER')
   const deal = findTimeDeal(state, ctx.params.timeDealId)
   updateSaleStatus(deal, ctx.now)
-  if (deal.sellerId !== userId) forbidden('해당 타임딜 작업에 대한 권한이 없습니다.', 'TIME_DEAL_ACCESS_DENIED')
+  if (deal.sellerId !== userId) forbidden('해당 타임딜 작업에 대한 권한이 없어요.', 'TIME_DEAL_ACCESS_DENIED')
   return deal
 }
 
 function validateProductFields(body: Record<string, unknown>, partial: boolean) {
   const has = (key: string) => body[key] !== undefined && body[key] !== null
-  if (!partial || has('category')) oneOf(CATEGORIES, str(body, 'category'), '상품 카테고리는 필수입니다.')
+  if (!partial || has('category')) oneOf(CATEGORIES, str(body, 'category'), '상품 카테고리는 필수예요.')
   if (!partial || has('name')) {
-    const name = requiredStr(body, 'name', '상품명은 필수입니다.')
-    if (name.length > 150) badRequest('상품명은 150자를 초과할 수 없습니다.')
+    const name = requiredStr(body, 'name', '상품명은 필수예요.')
+    if (name.length > 150) badRequest('상품명은 150자를 초과할 수 없어요.')
   }
   if (!partial || has('price')) {
-    if (requiredNum(body, 'price', '상품 가격은 필수입니다.') < 0) badRequest('상품 가격은 0 이상이어야 합니다.')
+    if (requiredNum(body, 'price', '상품 가격은 필수예요.') < 0) badRequest('상품 가격은 0 이상이어야 해요.')
   }
-  if (!partial || has('appearanceType')) oneOf(APPEARANCES, str(body, 'appearanceType'), '외관 유형은 필수입니다.')
+  if (!partial || has('appearanceType')) oneOf(APPEARANCES, str(body, 'appearanceType'), '외관 유형은 필수예요.')
   if (!partial || has('origin')) {
-    const origin = requiredStr(body, 'origin', '원산지는 필수입니다.')
-    if (origin.length > 100) badRequest('원산지는 100자를 초과할 수 없습니다.')
+    const origin = requiredStr(body, 'origin', '원산지는 필수예요.')
+    if (origin.length > 100) badRequest('원산지는 100자를 초과할 수 없어요.')
   }
-  if (!partial || has('harvestDate')) requiredStr(body, 'harvestDate', '수확일은 필수입니다.')
-  if (!partial || has('saleUnit')) oneOf(SALE_UNITS, str(body, 'saleUnit'), '판매 단위는 필수입니다.')
+  if (!partial || has('harvestDate')) requiredStr(body, 'harvestDate', '수확일은 필수예요.')
+  if (!partial || has('saleUnit')) oneOf(SALE_UNITS, str(body, 'saleUnit'), '판매 단위는 필수예요.')
   if (!partial || has('unitQuantity')) {
-    if (requiredNum(body, 'unitQuantity', '판매 단위 수량은 필수입니다.') <= 0) {
-      badRequest('판매 단위 수량은 0보다 커야 합니다.')
+    if (requiredNum(body, 'unitQuantity', '판매 단위 수량은 필수예요.') <= 0) {
+      badRequest('판매 단위 수량은 0보다 커야 해요.')
     }
   }
 }
 
 function attachImage(ctx: Ctx, state: DemoState, target: { imageUrl: string | null }, alreadyCode: string, alreadyMessage: string) {
-  const imageId = requiredStr(ctx.body, 'imageId', '이미지 ID는 필수입니다.')
+  const imageId = requiredStr(ctx.body, 'imageId', '이미지 ID는 필수예요.')
   const image = state.images.find((candidate) => candidate.imageId === imageId)
-  if (!image) return notFound('IMAGE_NOT_FOUND', '이미지를 찾을 수 없습니다.')
-  if (image.uploaderId !== ctx.auth?.userId) forbidden('해당 이미지 작업에 대한 권한이 없습니다.', 'IMAGE_ACCESS_DENIED')
+  if (!image) return notFound('IMAGE_NOT_FOUND', '이미지를 찾을 수 없어요.')
+  if (image.uploaderId !== ctx.auth?.userId) forbidden('해당 이미지 작업에 대한 권한이 없어요.', 'IMAGE_ACCESS_DENIED')
   if (target.imageUrl) conflict(alreadyCode, alreadyMessage)
   target.imageUrl = image.imageUrl
   return null
@@ -201,22 +201,22 @@ function validatePeriod(startAt: string, endAt: string, now: number) {
   const start = Date.parse(startAt)
   const end = Date.parse(endAt)
   if (!Number.isFinite(start) || !Number.isFinite(end)) badRequest('판매 시작, 종료 일시를 확인해 주세요.')
-  if (end <= start) badRequest('타임딜 종료일시는 시작일시보다 이후여야 합니다.', 'TIME_DEAL_INVALID_PERIOD')
-  if (end <= now) badRequest('이미 끝난 기간으로는 타임딜을 만들 수 없습니다.', 'TIME_DEAL_INVALID_PERIOD')
+  if (end <= start) badRequest('타임딜 종료일시는 시작일시보다 이후여야 해요.', 'TIME_DEAL_INVALID_PERIOD')
+  if (end <= now) badRequest('이미 끝난 기간으로는 타임딜을 만들 수 없어요.', 'TIME_DEAL_INVALID_PERIOD')
 }
 
 function validateDiscountRate(rate: number) {
-  if (rate < 0 || rate >= 100) badRequest('할인율은 0 이상 100 미만이어야 합니다.', 'TIME_DEAL_INVALID_DISCOUNT_RATE')
+  if (rate < 0 || rate >= 100) badRequest('할인율은 0 이상 100 미만이어야 해요.', 'TIME_DEAL_INVALID_DISCOUNT_RATE')
 }
 
 function validateDealStock(initialQuantity: number, lowStockThreshold: number, maxPurchaseQuantity: number) {
-  if (maxPurchaseQuantity < 1) badRequest('최대 구매 수량은 1개 이상이어야 합니다.', 'TIME_DEAL_INVALID_MAX_PURCHASE_QUANTITY')
-  if (initialQuantity < 1) badRequest('초기 재고는 1개 이상이어야 합니다.', 'TIME_DEAL_INVALID_STOCK_QUANTITY')
+  if (maxPurchaseQuantity < 1) badRequest('최대 구매 수량은 1개 이상이어야 해요.', 'TIME_DEAL_INVALID_MAX_PURCHASE_QUANTITY')
+  if (initialQuantity < 1) badRequest('초기 재고는 1개 이상이어야 해요.', 'TIME_DEAL_INVALID_STOCK_QUANTITY')
   if (lowStockThreshold < 0 || lowStockThreshold > initialQuantity) {
-    badRequest('재고 부족 임계 수량은 0개 이상이며 초기 재고 이하이어야 합니다.', 'TIME_DEAL_INVALID_LOW_STOCK_THRESHOLD')
+    badRequest('재고 부족 임계 수량은 0개 이상이며 초기 재고 이하여야 해요.', 'TIME_DEAL_INVALID_LOW_STOCK_THRESHOLD')
   }
   if (maxPurchaseQuantity > initialQuantity) {
-    badRequest('1인당 최대 구매 수량은 초기 재고 수량을 넘을 수 없습니다.', 'TIME_DEAL_MAX_PURCHASE_QUANTITY_EXCEEDS_STOCK')
+    badRequest('1인당 최대 구매 수량은 초기 재고 수량을 넘을 수 없어요.', 'TIME_DEAL_MAX_PURCHASE_QUANTITY_EXCEEDS_STOCK')
   }
 }
 
@@ -256,10 +256,10 @@ function searchPublicProducts(ctx: Ctx, state: DemoState) {
 function createProduct(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'SELLER')
   validateProductFields(ctx.body, false)
-  const totalQuantity = requiredNum(ctx.body, 'totalQuantity', '초기 재고 수량은 필수입니다.')
-  const lowStockThreshold = requiredNum(ctx.body, 'lowStockThreshold', '재고 부족 기준 수량은 필수입니다.')
-  if (totalQuantity < 0) badRequest('초기 재고 수량은 0 이상이어야 합니다.')
-  if (lowStockThreshold < 0) badRequest('재고 부족 기준 수량은 0 이상이어야 합니다.')
+  const totalQuantity = requiredNum(ctx.body, 'totalQuantity', '초기 재고 수량은 필수예요.')
+  const lowStockThreshold = requiredNum(ctx.body, 'lowStockThreshold', '재고 부족 기준 수량은 필수예요.')
+  if (totalQuantity < 0) badRequest('초기 재고 수량은 0 이상이어야 해요.')
+  if (lowStockThreshold < 0) badRequest('재고 부족 기준 수량은 0 이상이어야 해요.')
   const product: DemoProduct = {
     productId: newId(),
     sellerId: userId,
@@ -277,7 +277,7 @@ function createProduct(ctx: Ctx, state: DemoState) {
     createdAt: nowIso(ctx),
   }
   const imageId = str(ctx.body, 'imageId')
-  if (imageId) attachImage(ctx, state, product, 'PRODUCT_IMAGE_ALREADY_EXISTS', '상품에 이미 이미지가 연결되어 있습니다.')
+  if (imageId) attachImage(ctx, state, product, 'PRODUCT_IMAGE_ALREADY_EXISTS', '상품에 이미 이미지가 연결되어 있어요.')
   state.products.push(product)
   // ProductStock.create는 수량과 관계없이 AVAILABLE로 시작한다.
   state.stocks.push({
@@ -296,7 +296,7 @@ function createProduct(ctx: Ctx, state: DemoState) {
 function updateProduct(ctx: Ctx, state: DemoState) {
   const product = ownProduct(ctx, state)
   if (product.status !== 'DRAFT' && product.status !== 'SUSPENDED') {
-    conflict('PRODUCT_NOT_MODIFIABLE', '판매 중이거나 품절인 상품은 수정할 수 없습니다. 판매 중지 후 수정해 주세요.')
+    conflict('PRODUCT_NOT_MODIFIABLE', '판매 중이거나 품절인 상품은 수정할 수 없어요. 판매 중지 후 수정해 주세요.')
   }
   validateProductFields(ctx.body, true)
   const body = ctx.body
@@ -316,12 +316,12 @@ function changeProductStatus(ctx: Ctx, state: DemoState) {
   const product = ownProduct(ctx, state)
   const target = str(ctx.body, 'status')
   const notAllowed = () =>
-    conflict('PRODUCT_STATUS_TRANSITION_NOT_ALLOWED', `허용되지 않은 상품 상태 변경입니다. (${product.status} → ${target})`)
+    conflict('PRODUCT_STATUS_TRANSITION_NOT_ALLOWED', `허용되지 않은 상품 상태 변경이에요. (${product.status} → ${target})`)
   if (target === 'ON_SALE') {
     if (product.status !== 'DRAFT' && product.status !== 'SUSPENDED') notAllowed()
     const stock = findStock(state, product.productId)
     if (stock.status === 'SOLD_OUT' || stock.availableQuantity <= 0) {
-      conflict('PRODUCT_STOCK_PRODUCT_NOT_ON_SALE', '판매 가능한 재고가 없어 판매를 시작할 수 없습니다. 재고를 먼저 등록해 주세요.')
+      conflict('PRODUCT_STOCK_PRODUCT_NOT_ON_SALE', '판매 가능한 재고가 없어 판매를 시작할 수 없어요. 재고를 먼저 등록해 주세요.')
     }
     product.status = 'ON_SALE'
   } else if (target === 'SUSPENDED') {
@@ -337,7 +337,7 @@ function deleteProduct(ctx: Ctx, state: DemoState) {
   const product = ownProduct(ctx, state)
   const stock = state.stocks.find((candidate) => candidate.productId === product.productId && !candidate.deleted)
   if (stock && stock.totalQuantity - stock.availableQuantity > 0) {
-    conflict('PRODUCT_STOCK_DELETE_NOT_ALLOWED', '결제 대기 중인 주문이 있어 삭제할 수 없습니다.')
+    conflict('PRODUCT_STOCK_DELETE_NOT_ALLOWED', '결제 대기 중인 주문이 있어 삭제할 수 없어요.')
   }
   product.status = 'DELETED'
   if (stock) stock.deleted = true
@@ -364,13 +364,13 @@ function updateStock(ctx: Ctx, state: DemoState) {
   const stock = findStock(state, ctx.params.productId)
   const product = findProduct(state, ctx.params.productId)
   if (auth.role === 'SELLER' && product.sellerId !== auth.userId) {
-    forbidden('해당 상품에 대한 권한이 없습니다.', 'PRODUCT_STOCK_FORBIDDEN')
+    forbidden('해당 상품에 대한 권한이 없어요.', 'PRODUCT_STOCK_FORBIDDEN')
   }
   const totalQuantity = requiredNum(ctx.body, 'totalQuantity', '재고 수량을 입력해 주세요.')
   const reserved = stock.totalQuantity - stock.availableQuantity
-  if (totalQuantity < 0 || !Number.isInteger(totalQuantity)) badRequest('재고 수량이 유효하지 않습니다.', 'PRODUCT_STOCK_INVALID_QUANTITY')
+  if (totalQuantity < 0 || !Number.isInteger(totalQuantity)) badRequest('재고 수량이 유효하지 않아요.', 'PRODUCT_STOCK_INVALID_QUANTITY')
   if (totalQuantity < reserved) {
-    badRequest(`결제 대기 중인 수량(${reserved}개)보다 적게 줄일 수 없습니다.`, 'PRODUCT_STOCK_INVALID_QUANTITY')
+    badRequest(`결제 대기 중인 수량(${reserved}개)보다 적게 줄일 수 없어요.`, 'PRODUCT_STOCK_INVALID_QUANTITY')
   }
   const previous = stock.status
   stock.totalQuantity = totalQuantity
@@ -387,10 +387,10 @@ function presignedUrl(ctx: Ctx) {
   const contentType = str(ctx.body, 'contentType')
   const fileSize = num(ctx.body, 'fileSize') ?? 0
   if (!contentType || !IMAGE_TYPES.includes(contentType)) {
-    badRequest('지원하지 않는 이미지 형식입니다. (jpg, png, webp, gif)', 'IMAGE_INVALID_CONTENT_TYPE')
+    badRequest('지원하지 않는 이미지 형식이에요. (jpg, png, webp, gif)', 'IMAGE_INVALID_CONTENT_TYPE')
   }
   if (fileSize <= 0 || fileSize > MAX_IMAGE_SIZE) {
-    badRequest('이미지 크기는 0바이트보다 크고 10MB 이하여야 합니다.', 'IMAGE_INVALID_FILE_SIZE')
+    badRequest('이미지 크기는 0바이트보다 크고 10MB 이하여야 해요.', 'IMAGE_INVALID_FILE_SIZE')
   }
   const imageKey = `demo/${newId()}`
   return { imageKey, uploadUrl: `${DEMO_UPLOAD_ORIGIN}/${imageKey}` }
@@ -398,12 +398,12 @@ function presignedUrl(ctx: Ctx) {
 
 async function completeUpload(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'SELLER')
-  const imageKey = requiredStr(ctx.body, 'imageKey', '이미지 키가 올바르지 않습니다.')
+  const imageKey = requiredStr(ctx.body, 'imageKey', '이미지 키가 올바르지 않아요.')
   if (state.images.some((image) => image.imageKey === imageKey)) {
-    conflict('IMAGE_KEY_ALREADY_EXISTS', '이미지 키가 이미 등록되어 있습니다.')
+    conflict('IMAGE_KEY_ALREADY_EXISTS', '이미지 키가 이미 등록되어 있어요.')
   }
   const imageUrl = await takeUpload(imageKey)
-  if (!imageUrl) return notFound('IMAGE_UPLOAD_NOT_FOUND', '업로드된 이미지 파일을 찾을 수 없습니다.')
+  if (!imageUrl) return notFound('IMAGE_UPLOAD_NOT_FOUND', '업로드된 이미지 파일을 찾을 수 없어요.')
   const image = { imageId: newId(), imageKey, imageUrl, uploaderId: userId }
   state.images.push(image)
   return { imageId: image.imageId, imageUrl: image.imageUrl }
@@ -414,13 +414,13 @@ async function completeUpload(ctx: Ctx, state: DemoState) {
 function createTimeDeal(ctx: Ctx, state: DemoState) {
   const { userId } = requireRole(ctx, 'SELLER')
   const body = ctx.body
-  const name = requiredStr(body, 'name', '타임딜 상품명은 필수입니다.')
-  if (name.length > 150) badRequest('타임딜 상품명은 150자를 넘을 수 없습니다.', 'TIME_DEAL_INVALID_NAME')
-  const productGrade = oneOf(APPEARANCES, str(body, 'productGrade'), '타임딜 상품 품질은 필수입니다.')
-  const origin = requiredStr(body, 'origin', '생산지는 필수입니다.')
-  const harvestedDate = requiredStr(body, 'harvestedDate', '수확일은 필수입니다.')
+  const name = requiredStr(body, 'name', '타임딜 상품명은 필수예요.')
+  if (name.length > 150) badRequest('타임딜 상품명은 150자를 넘을 수 없어요.', 'TIME_DEAL_INVALID_NAME')
+  const productGrade = oneOf(APPEARANCES, str(body, 'productGrade'), '타임딜 상품 품질은 필수예요.')
+  const origin = requiredStr(body, 'origin', '생산지는 필수예요.')
+  const harvestedDate = requiredStr(body, 'harvestedDate', '수확일은 필수예요.')
   const originalPrice = requiredNum(body, 'originalPrice', '정가를 입력해 주세요.')
-  if (originalPrice <= 0) badRequest('타임딜 판매 가격은 0보다 커야 합니다.', 'TIME_DEAL_INVALID_PRICE')
+  if (originalPrice <= 0) badRequest('타임딜 판매 가격은 0보다 커야 해요.', 'TIME_DEAL_INVALID_PRICE')
   const discountRate = requiredNum(body, 'discountRate', '할인율을 입력해 주세요.')
   validateDiscountRate(discountRate)
   const startAt = requiredStr(body, 'startAt', '시작 일시를 입력해 주세요.')
@@ -467,21 +467,21 @@ function convertTimeDeal(ctx: Ctx, state: DemoState) {
   const maxPurchaseQuantity = requiredNum(body, 'maxPurchaseQuantity', '최대 구매 수량을 입력해 주세요.')
   const lowStockThreshold = requiredNum(body, 'lowStockThreshold', '재고 부족 기준 수량을 입력해 주세요.')
   const product = findProduct(state, productId)
-  if (product.sellerId !== userId) forbidden('해당 상품에 대한 권한이 없습니다.', 'PRODUCT_STOCK_FORBIDDEN')
+  if (product.sellerId !== userId) forbidden('해당 상품에 대한 권한이 없어요.', 'PRODUCT_STOCK_FORBIDDEN')
   validateDiscountRate(discountRate)
   validatePeriod(startAt, endAt, ctx.now)
   validateDealStock(quantity, lowStockThreshold, maxPurchaseQuantity)
   const stock = findStock(state, productId)
-  if (quantity <= 0) badRequest('재고 수량이 유효하지 않습니다.', 'PRODUCT_STOCK_INVALID_QUANTITY')
+  if (quantity <= 0) badRequest('재고 수량이 유효하지 않아요.', 'PRODUCT_STOCK_INVALID_QUANTITY')
   if (stock.availableQuantity < quantity) {
-    conflict('PRODUCT_STOCK_SHORTAGE', `일반 상품의 판매 가능 재고(${stock.availableQuantity}개)보다 많이 옮길 수 없습니다.`)
+    conflict('PRODUCT_STOCK_SHORTAGE', `일반 상품의 판매 가능 재고(${stock.availableQuantity}개)보다 많이 옮길 수 없어요.`)
   }
   const start = new Date(startAt).toISOString()
   const end = new Date(endAt).toISOString()
   const duplicated = state.timeDeals.some(
     (deal) => !deal.deleted && deal.productId === productId && deal.startAt === start && deal.endAt === end,
   )
-  if (duplicated) conflict('TIME_DEAL_CONVERSION_ALREADY_EXISTS', '이미 같은 기간으로 전환된 타임딜이 있습니다.')
+  if (duplicated) conflict('TIME_DEAL_CONVERSION_ALREADY_EXISTS', '이미 같은 기간으로 전환된 타임딜이 있어요.')
   changeStock(state, productId, -quantity, -quantity)
   const deal: DemoTimeDeal = {
     timeDealId: newId(),
@@ -511,24 +511,24 @@ function convertTimeDeal(ctx: Ctx, state: DemoState) {
 
 function updateTimeDeal(ctx: Ctx, state: DemoState) {
   const deal = ownTimeDeal(ctx, state)
-  requireScheduled(deal, 'TIME_DEAL_UPDATE_NOT_ALLOWED', '시작 전(SCHEDULED) 타임딜만 수정할 수 있습니다.')
+  requireScheduled(deal, 'TIME_DEAL_UPDATE_NOT_ALLOWED', '시작 전(SCHEDULED) 타임딜만 수정할 수 있어요.')
   const body = ctx.body
   const name = str(body, 'name')
   if (name !== undefined && (!name.trim() || name.length > 150)) {
-    badRequest('타임딜 상품명은 비어 있을 수 없으며 150자를 넘을 수 없습니다.', 'TIME_DEAL_INVALID_NAME')
+    badRequest('타임딜 상품명은 비어 있을 수 없으며 150자를 넘을 수 없어요.', 'TIME_DEAL_INVALID_NAME')
   }
   const originalPrice = num(body, 'originalPrice') ?? deal.originalPrice
-  if (originalPrice <= 0) badRequest('타임딜 판매 가격은 0보다 커야 합니다.', 'TIME_DEAL_INVALID_PRICE')
+  if (originalPrice <= 0) badRequest('타임딜 판매 가격은 0보다 커야 해요.', 'TIME_DEAL_INVALID_PRICE')
   const discountRate = num(body, 'discountRate') ?? deal.discountRate
   validateDiscountRate(discountRate)
   const startAt = str(body, 'startAt') ? new Date(str(body, 'startAt')!).toISOString() : deal.startAt
   const endAt = str(body, 'endAt') ? new Date(str(body, 'endAt')!).toISOString() : deal.endAt
   validatePeriod(startAt, endAt, ctx.now)
   const maxPurchaseQuantity = num(body, 'maxPurchaseQuantity') ?? deal.maxPurchaseQuantity
-  if (maxPurchaseQuantity < 1) badRequest('최대 구매 수량은 1개 이상이어야 합니다.', 'TIME_DEAL_INVALID_MAX_PURCHASE_QUANTITY')
+  if (maxPurchaseQuantity < 1) badRequest('최대 구매 수량은 1개 이상이어야 해요.', 'TIME_DEAL_INVALID_MAX_PURCHASE_QUANTITY')
   if (name !== undefined) deal.name = name
   if (body.description != null) deal.description = str(body, 'description')!
-  if (body.productGrade != null) deal.productGrade = oneOf(APPEARANCES, str(body, 'productGrade'), '타임딜 상품 품질은 필수입니다.')
+  if (body.productGrade != null) deal.productGrade = oneOf(APPEARANCES, str(body, 'productGrade'), '타임딜 상품 품질은 필수예요.')
   if (body.origin != null) deal.origin = str(body, 'origin')!
   if (body.harvestedDate != null) deal.harvestedDate = str(body, 'harvestedDate')!
   deal.originalPrice = originalPrice
@@ -544,10 +544,10 @@ function updateTimeDeal(ctx: Ctx, state: DemoState) {
 
 function adjustDealStock(deal: DemoTimeDeal, delta: number) {
   if (!Number.isInteger(delta) || delta === 0 || deal.stock.availableQuantity + delta < 1) {
-    badRequest('재고 조정 후 판매 가능 재고는 1개 이상이어야 합니다.', 'TIME_DEAL_INVALID_STOCK_ADJUST_QUANTITY')
+    badRequest('재고 조정 후 판매 가능 재고는 1개 이상이어야 해요.', 'TIME_DEAL_INVALID_STOCK_ADJUST_QUANTITY')
   }
   if (deal.status !== 'SCHEDULED') {
-    conflict('TIME_DEAL_STOCK_ADJUST_NOT_ALLOWED', '시작 전(SCHEDULED) 타임딜의 재고만 조정할 수 있습니다.')
+    conflict('TIME_DEAL_STOCK_ADJUST_NOT_ALLOWED', '시작 전(SCHEDULED) 타임딜의 재고만 조정할 수 있어요.')
   }
 }
 
@@ -559,7 +559,7 @@ export const catalogRoutes: Route[] = [
     const product = state.products.find(
       (candidate) => candidate.productId === ctx.params.productId && PUBLIC_STATUSES.includes(candidate.status),
     )
-    if (!product) return notFound('PRODUCT_NOT_FOUND', '상품을 찾을 수 없습니다.')
+    if (!product) return notFound('PRODUCT_NOT_FOUND', '상품을 찾을 수 없어요.')
     return publicDetail(product, findStock(state, product.productId))
   }),
 
@@ -592,7 +592,7 @@ export const catalogRoutes: Route[] = [
   route('DELETE', '/api/v1/seller/products/:productId', deleteProduct),
   route('POST', '/api/v1/seller/products/:productId/images', (ctx, state) => {
     const product = ownProduct(ctx, state)
-    return attachImage(ctx, state, product, 'PRODUCT_IMAGE_ALREADY_EXISTS', '상품에 이미 이미지가 연결되어 있습니다.')
+    return attachImage(ctx, state, product, 'PRODUCT_IMAGE_ALREADY_EXISTS', '상품에 이미 이미지가 연결되어 있어요.')
   }),
 
   route('GET', '/api/v1/stocks', listStocks),
@@ -630,7 +630,7 @@ export const catalogRoutes: Route[] = [
   route('POST', '/api/v1/seller/time-deals/conversions', convertTimeDeal),
   route('PATCH', '/api/v1/seller/time-deals/:timeDealId/stop', (ctx, state) => {
     const deal = ownTimeDeal(ctx, state)
-    if (deal.status !== 'ACTIVE') conflict('TIME_DEAL_NOT_ACTIVE', '판매 중(ACTIVE)인 타임딜만 중단할 수 있습니다.')
+    if (deal.status !== 'ACTIVE') conflict('TIME_DEAL_NOT_ACTIVE', '판매 중(ACTIVE)인 타임딜만 중단할 수 있어요.')
     deal.status = 'STOPPED'
     deal.updatedAt = nowIso(ctx)
     return { timeDealId: deal.timeDealId, status: deal.status }
@@ -648,16 +648,16 @@ export const catalogRoutes: Route[] = [
   ),
   route('POST', '/api/v1/seller/time-deals/:timeDealId/stock/transfer', (ctx, state) => {
     const deal = ownTimeDeal(ctx, state)
-    const productId = requiredStr(ctx.body, 'productId', '상품 ID는 필수입니다.')
+    const productId = requiredStr(ctx.body, 'productId', '상품 ID는 필수예요.')
     const quantity = requiredNum(ctx.body, 'quantity', '옮길 수량을 입력해 주세요.')
     if (!deal.productId || deal.productId !== productId) {
-      conflict('TIME_DEAL_STOCK_TRANSFER_NOT_ALLOWED', '연결된 상품이 없는 타임딜의 재고는 이동할 수 없습니다.')
+      conflict('TIME_DEAL_STOCK_TRANSFER_NOT_ALLOWED', '연결된 상품이 없는 타임딜의 재고는 이동할 수 없어요.')
     }
     adjustDealStock(deal, quantity)
     // quantity > 0: 일반 상품 → 타임딜, quantity < 0: 타임딜 → 일반 상품
     const stock = findStock(state, productId)
     if (quantity > 0 && stock.availableQuantity < quantity) {
-      conflict('PRODUCT_STOCK_SHORTAGE', '요청 수량이 일반 상품 재고를 초과합니다.')
+      conflict('PRODUCT_STOCK_SHORTAGE', '요청 수량이 일반 상품 재고를 초과해요.')
     }
     changeStock(state, productId, -quantity, -quantity)
     deal.stock.availableQuantity += quantity
@@ -673,15 +673,15 @@ export const catalogRoutes: Route[] = [
   }),
   route('POST', '/api/v1/seller/time-deals/:timeDealId/images', (ctx, state) => {
     const deal = ownTimeDeal(ctx, state)
-    return attachImage(ctx, state, deal, 'TIME_DEAL_IMAGE_ALREADY_EXISTS', '타임딜에 이미 이미지가 연결되어 있습니다.')
+    return attachImage(ctx, state, deal, 'TIME_DEAL_IMAGE_ALREADY_EXISTS', '타임딜에 이미 이미지가 연결되어 있어요.')
   }),
   route('PATCH', '/api/v1/seller/time-deals/:timeDealId', updateTimeDeal),
   route('DELETE', '/api/v1/seller/time-deals/:timeDealId', (ctx, state) => {
     const deal = ownTimeDeal(ctx, state)
-    if (deal.status === 'ACTIVE') conflict('TIME_DEAL_ACTIVE_DELETE_NOT_ALLOWED', '판매 중인 타임딜은 삭제할 수 없습니다.')
-    requireScheduled(deal, 'TIME_DEAL_INVALID_STATUS', '시작 전(SCHEDULED) 타임딜만 삭제할 수 있습니다.')
+    if (deal.status === 'ACTIVE') conflict('TIME_DEAL_ACTIVE_DELETE_NOT_ALLOWED', '판매 중인 타임딜은 삭제할 수 없어요.')
+    requireScheduled(deal, 'TIME_DEAL_INVALID_STATUS', '시작 전(SCHEDULED) 타임딜만 삭제할 수 있어요.')
     if (deal.stock.reservedQuantity > 0 || deal.stock.soldQuantity > 0) {
-      conflict('TIME_DEAL_STOCK_DELETE_NOT_ALLOWED', '선점 또는 판매된 수량이 있는 재고는 삭제할 수 없습니다.')
+      conflict('TIME_DEAL_STOCK_DELETE_NOT_ALLOWED', '선점 또는 판매된 수량이 있는 재고는 삭제할 수 없어요.')
     }
     deal.deleted = true
     return null

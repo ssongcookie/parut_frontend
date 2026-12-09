@@ -88,7 +88,7 @@ function resolveAuth(config: InternalAxiosRequestConfig, headers: Record<string,
   if (!payload || payload.typ !== 'access' || !ROLES.includes(payload.role)) return null
   // 만료된 액세스 토큰은 401로 돌려 api.ts 인터셉터가 재발급하게 한다.
   if (payload.exp * 1000 <= now && !path.startsWith('/api/v1/auth/')) {
-    reject(config, 401, 'INVALID_TOKEN', '유효하지 않거나 만료된 토큰입니다.')
+    reject(config, 401, 'INVALID_TOKEN', '유효하지 않거나 만료된 토큰이에요.')
   }
   return { userId: payload.sub, role: payload.role }
 }
@@ -108,7 +108,7 @@ export const demoAdapter: AxiosAdapter = async (config) => {
   const matched = matchRoute(routes, method, path)
   if (!matched) {
     saveState()
-    return reject(config, 404, 'NOT_FOUND', `데모 모드에서 지원하지 않는 API입니다. (${method} ${path})`)
+    return reject(config, 404, 'NOT_FOUND', `데모 모드에서 지원하지 않는 기능이에요. (${method} ${path})`)
   }
 
   const ctx: Ctx = {
@@ -137,7 +137,7 @@ export const demoAdapter: AxiosAdapter = async (config) => {
     saveState()
     if (error instanceof DemoError) return reject(config, error.status, error.code, error.message)
     console.error('[demo] handler failed', error)
-    return reject(config, 500, 'INTERNAL_SERVER_ERROR', '데모 서버 내부 오류가 발생했습니다.')
+    return reject(config, 500, 'INTERNAL_SERVER_ERROR', '데모 서버 내부 오류가 발생했어요.')
   }
 }
 
@@ -153,7 +153,7 @@ export function createUploadAdapter(original: AxiosRequestConfig['adapter']): Ax
       await delay()
       const imageKey = target.slice(DEMO_UPLOAD_ORIGIN.length + 1)
       if (config.data instanceof Blob) storeUpload(imageKey, config.data)
-      else return reject(config, 400, 'IMAGE_UPLOAD_NOT_FOUND', '업로드할 파일이 없습니다.')
+      else return reject(config, 400, 'IMAGE_UPLOAD_NOT_FOUND', '업로드할 파일이 없어요.')
       return respond(config, 200, '')
     }
     fallback ??= getAdapter(original)

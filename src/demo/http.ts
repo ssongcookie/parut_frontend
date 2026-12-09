@@ -16,11 +16,11 @@ export const fail = (status: number, code: string, message: string): never => {
   throw new DemoError(status, code, message)
 }
 
-export const badRequest = (message = '입력값이 올바르지 않습니다.', code = 'INVALID_INPUT_VALUE') =>
+export const badRequest = (message = '입력값이 올바르지 않아요.', code = 'INVALID_INPUT_VALUE') =>
   fail(400, code, message)
 export const notFound = (code: string, message: string) => fail(404, code, message)
 export const conflict = (code: string, message: string) => fail(409, code, message)
-export const forbidden = (message = '접근 권한이 없습니다.', code = 'FORBIDDEN') => fail(403, code, message)
+export const forbidden = (message = '접근 권한이 없어요.', code = 'FORBIDDEN') => fail(403, code, message)
 
 export type Auth = { userId: string; role: DemoRole }
 
@@ -44,10 +44,10 @@ const ROLE_LABEL: Record<DemoRole, string> = {
 
 /** 로그인과 역할을 확인한다. 비로그인은 401, 다른 역할은 403 */
 export function requireRole(ctx: Ctx, ...roles: DemoRole[]): Auth {
-  if (!ctx.auth) return fail(401, 'UNAUTHORIZED', '로그인이 필요합니다.')
+  if (!ctx.auth) return fail(401, 'UNAUTHORIZED', '로그인이 필요해요.')
   if (roles.length > 0 && !roles.includes(ctx.auth.role)) {
     const allowed = roles.map((role) => ROLE_LABEL[role]).join(', ')
-    return forbidden(`${allowed} 계정만 이용할 수 있습니다. (현재: ${ROLE_LABEL[ctx.auth.role]})`)
+    return forbidden(`${allowed} 계정만 이용할 수 있어요. (현재: ${ROLE_LABEL[ctx.auth.role]})`)
   }
   return ctx.auth
 }
