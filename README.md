@@ -3,7 +3,7 @@
 산지 신선식품을 정해진 시간과 수량만큼 할인해서 파는 타임딜 서비스, 파릇의 웹 화면입니다.
 
 - 데모: https://parut.vercel.app
-- 전체 시연 영상(49초): [docs/demo/parut-demo.mp4](./docs/demo/parut-demo.mp4)
+- 전체 시연 영상(50초): [docs/demo/parut-demo.mp4](./docs/demo/parut-demo.mp4)
 
 [![파릇 시연 하이라이트](./docs/demo/parut-demo.gif)](./docs/demo/parut-demo.mp4)
 
