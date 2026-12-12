@@ -253,7 +253,7 @@ export type DemoImage = {
 }
 
 export type DemoState = {
-  version: 1
+  version: 2
   seededAt: string
   users: DemoUser[]
   sellers: DemoSeller[]

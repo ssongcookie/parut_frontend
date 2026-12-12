@@ -54,6 +54,29 @@ type ProductSeed = {
   threshold: number
 }
 
+// 데모 사진은 Unsplash 이미지(Unsplash 라이선스, 상업적 사용 가능)를 주소로만 연결한다.
+const photo = (id: string) => `https://images.unsplash.com/photo-${id}?w=800&h=600&fit=crop&auto=format&q=75`
+
+const PRODUCT_PHOTOS: Record<number, string> = {
+  1: photo('1560806887-1e4cd0b6cbd6'),
+  2: photo('1611329646571-689ddf8bfee9'),
+  3: photo('1633380110125-f6e685676160'),
+  4: photo('1618512496248-a07fe83aa8cb'),
+  5: photo('1586201375761-83865001e31c'),
+  6: photo('1649251037566-6881b4956615'),
+  7: photo('1563565375-f3fdfdbefa83'),
+  8: photo('1628237117116-3afb22d021f2'),
+}
+
+const TIME_DEAL_PHOTOS: Record<number, string> = {
+  1: PRODUCT_PHOTOS[1],
+  2: photo('1632576883732-f131be0be48a'),
+  3: photo('1730815048561-45df6f7f331d'),
+  4: photo('1524593166156-312f362cada0'),
+  5: photo('1631148601579-9e20bf28ab59'),
+  6: photo('1540148426945-6cf22a6b2383'),
+}
+
 const PRODUCT_SEEDS: ProductSeed[] = [
   { n: 1, name: '못난이 사과 5kg', category: 'FRUIT', appearanceType: 'UGLY', price: 19900, origin: '경북 청송', description: '모양은 조금 울퉁불퉁하지만 당도 14brix 이상만 골랐어요. 주스나 잼용으로도 좋아요.', saleUnit: 'KG', unitQuantity: 5, harvestDaysAgo: 3, status: 'ON_SALE', total: 40, threshold: 5 },
   { n: 2, name: '제주 감귤 3kg', category: 'FRUIT', appearanceType: 'NORMAL', price: 15900, origin: '제주 서귀포', description: '노지에서 자란 새콤달콤한 감귤. 수확 후 바로 보내드려요.', saleUnit: 'KG', unitQuantity: 3, harvestDaysAgo: 2, status: 'ON_SALE', total: 4, threshold: 5 },
@@ -97,7 +120,7 @@ export function createSeed(nowMs: number = Date.now()): DemoState {
     saleUnit: seed.saleUnit,
     unitQuantity: seed.unitQuantity,
     status: seed.status,
-    imageUrl: null,
+    imageUrl: PRODUCT_PHOTOS[seed.n] ?? null,
     createdAt: iso(-30 * DAY + seed.n * HOUR),
   }))
 
@@ -123,7 +146,7 @@ export function createSeed(nowMs: number = Date.now()): DemoState {
     ...input,
     timeDealId: timeDealId(n),
     sellerId,
-    imageUrl: null,
+    imageUrl: TIME_DEAL_PHOTOS[n] ?? null,
     dealPrice: Math.floor(input.originalPrice - (input.originalPrice * input.discountRate) / 100),
     deleted: false,
     createdAt: iso(-3 * DAY + n * HOUR),
@@ -175,6 +198,52 @@ export function createSeed(nowMs: number = Date.now()): DemoState {
       maxPurchaseQuantity: 2,
       status: 'ENDED',
       stock: { availableQuantity: 0, reservedQuantity: 0, soldQuantity: 50, lowStockThreshold: 5 },
+    }),
+    // 4~6: 마감 시각이 서로 다른 진행 중 타임딜
+    deal(4, {
+      productId: null,
+      name: '못난이 방울토마토 2kg',
+      description: '크기가 고르지 않은 방울토마토. 곧 마감되는 타임딜이에요.',
+      productGrade: 'UGLY',
+      origin: '충남 부여',
+      harvestedDate: dateOnly(nowMs - 2 * DAY),
+      originalPrice: 14900,
+      discountRate: 35,
+      startAt: iso(-2 * HOUR),
+      endAt: iso(50 * MIN),
+      maxPurchaseQuantity: 2,
+      status: 'ACTIVE',
+      stock: { availableQuantity: 4, reservedQuantity: 0, soldQuantity: 36, lowStockThreshold: 5 },
+    }),
+    deal(5, {
+      productId: null,
+      name: '제주 한라봉 3kg',
+      description: '껍질에 흠이 조금 있지만 당도는 그대로인 한라봉이에요.',
+      productGrade: 'UGLY',
+      origin: '제주 서귀포',
+      harvestedDate: dateOnly(nowMs - 4 * DAY),
+      originalPrice: 24900,
+      discountRate: 20,
+      startAt: iso(-30 * MIN),
+      endAt: iso(5 * HOUR),
+      maxPurchaseQuantity: 2,
+      status: 'ACTIVE',
+      stock: { availableQuantity: 22, reservedQuantity: 0, soldQuantity: 8, lowStockThreshold: 5 },
+    }),
+    deal(6, {
+      productId: null,
+      name: '의성 햇마늘 1kg',
+      description: '올해 수확한 햇마늘을 하루 동안 할인해요.',
+      productGrade: 'NORMAL',
+      origin: '경북 의성',
+      harvestedDate: dateOnly(nowMs - 7 * DAY),
+      originalPrice: 12900,
+      discountRate: 15,
+      startAt: iso(-3 * HOUR),
+      endAt: iso(1 * DAY),
+      maxPurchaseQuantity: 3,
+      status: 'ACTIVE',
+      stock: { availableQuantity: 45, reservedQuantity: 0, soldQuantity: 5, lowStockThreshold: 5 },
     }),
   ]
 
@@ -386,7 +455,7 @@ export function createSeed(nowMs: number = Date.now()): DemoState {
   })
 
   return {
-    version: 1,
+    version: 2,
     seededAt: iso(0),
     users: [
       {
